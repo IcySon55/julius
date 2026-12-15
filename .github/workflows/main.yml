@@ -58,6 +58,13 @@ jobs:
             os: ubuntu-24.04
             BUILD_TARGET: vita
             DEPLOY: vita
+          - name: Nintendo 3DS
+            os: ubuntu-24.04
+            cache-key: n3ds
+            SDL_VERSION: 2.32.8
+            SDL_MIXER_VERSION: 2.8.1
+            BUILD_TARGET: n3ds
+            DEPLOY: n3ds
           - name: Android
             os: ubuntu-24.04
             cache-key: android

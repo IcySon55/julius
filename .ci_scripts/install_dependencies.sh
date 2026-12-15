@@ -98,10 +98,67 @@ function install_sdl_ios {
   tar -zxf $FILENAME -C ext/SDL2
 }
 
+function install_sdl_3ds {
+  # devkitPro does not package SDL2 for 3DS, so build it from the same upstream
+  # release the other targets use. The n3ds driver is CMake-only, so this cannot
+  # reuse install_sdl_lib's autotools flow.
+  local SDL_TARBALL=deps/SDL2-$SDL_VERSION.tar.gz
+  local MIXER_TARBALL=deps/SDL2_mixer-$SDL_MIXER_VERSION.tar.gz
+  if [ ! -f "$SDL_TARBALL" ]
+  then
+    echo "Downloading SDL2-$SDL_VERSION"
+    get_sdl_lib_url "SDL2" $SDL_VERSION "tar.gz"
+    curl -fsSL -o "$SDL_TARBALL" "$SDL_LIB_URL"
+  fi
+  if [ ! -f "$MIXER_TARBALL" ]
+  then
+    echo "Downloading SDL2_mixer-$SDL_MIXER_VERSION"
+    get_sdl_lib_url "SDL2_mixer" $SDL_MIXER_VERSION "tar.gz"
+    curl -fsSL -o "$MIXER_TARBALL" "$SDL_LIB_URL"
+  fi
+  # Remove the destination first: docker cp into an existing directory nests the
+  # source inside it, which would silently reuse a stale patch.
+  docker exec n3dsdev rm -rf /tmp/sdl2-3ds
+  docker cp "$SDL_TARBALL" n3dsdev:/tmp/
+  docker cp "$MIXER_TARBALL" n3dsdev:/tmp/
+  docker cp ext/sdl2-3ds n3dsdev:/tmp/sdl2-3ds
+  # The wide-screen patch is optional: skip it if upstream already contains the
+  # change. It must not be fatal, or bumping SDL_VERSION would break the build.
+  docker exec n3dsdev /bin/bash -c "
+    set -e
+    cd /tmp
+    rm -rf SDL2-$SDL_VERSION SDL2_mixer-$SDL_MIXER_VERSION build-sdl2 build-mixer
+    tar -zxf SDL2-$SDL_VERSION.tar.gz
+    tar -zxf SDL2_mixer-$SDL_MIXER_VERSION.tar.gz
+    cd SDL2-$SDL_VERSION
+    if git apply --check /tmp/sdl2-3ds/0001-n3ds-800x240-wide-top-screen.patch 2>/dev/null
+    then
+      git apply /tmp/sdl2-3ds/0001-n3ds-800x240-wide-top-screen.patch
+    else
+      echo 'wide-screen patch does not apply (already upstream?) - skipping'
+    fi
+    cd /tmp
+    source /opt/devkitpro/3dsvars.sh
+    arm-none-eabi-cmake -S SDL2-$SDL_VERSION -B build-sdl2 -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_INSTALL_PREFIX=\$PORTLIBS_PREFIX
+    cmake --build build-sdl2 -j4
+    cmake --install build-sdl2
+    arm-none-eabi-cmake -S SDL2_mixer-$SDL_MIXER_VERSION -B build-mixer -DCMAKE_INSTALL_PREFIX=\$PORTLIBS_PREFIX \
+      -DSDL2MIXER_VORBIS=STB -DSDL2MIXER_MP3=MINIMP3 -DSDL2MIXER_FLAC=DRFLAC \
+      -DSDL2MIXER_MOD=OFF -DSDL2MIXER_OPUS=OFF -DSDL2MIXER_FLUIDSYNTH=OFF \
+      -DSDL2MIXER_WAVPACK=OFF -DSDL2MIXER_MIDI=OFF
+    cmake --build build-mixer -j4
+    cmake --install build-mixer
+  "
+}
+
 mkdir -p deps
 if [ "$BUILD_TARGET" == "appimage" ] || [ "$BUILD_TARGET" == "codeql-cpp" ]
 then
   sudo apt-get update && sudo apt-get -y install libgl1-mesa-dev libsdl2-dev libsdl2-mixer-dev
+elif [ "$BUILD_TARGET" == "n3ds" ]
+then
+  install_sdl_3ds
 elif [ "$BUILD_TARGET" == "flatpak" ]
 then
   sudo apt-get update && sudo apt-get -y install flatpak-builder

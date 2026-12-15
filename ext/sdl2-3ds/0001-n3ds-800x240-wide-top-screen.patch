@@ -1,0 +1,132 @@
+Julius Nintendo 3DS port: opt-in 800x240 wide top screen for the SDL2 n3ds driver
+
+Upstream SDL2 hardcodes the 3DS top display to 400x240 and never calls
+gfxSetWide(), so libctru's 800x240 wide mode is unreachable through SDL.
+
+This patch adds an SDL_N3DS_WIDE_SCREEN hint (default off, so upstream
+behaviour is unchanged) that enables wide mode and reports the top display as
+800x240. It falls back to 400x240 on the Old 2DS, where wide mode is
+unsupported (the New 2DS XL does support it).
+
+No framebuffer changes are needed: SDL_N3DS_UpdateWindowFramebuffer derives its
+copy bounds from gfxGetFramebuffer(), which already reports (240, 800) in wide
+mode, and the existing rotation transform generalises correctly to that.
+
+Applies to libsdl-org/SDL release-2.32.8:
+    git apply -p1 0001-n3ds-800x240-wide-top-screen.patch
+
+diff --git a/src/video/n3ds/SDL_n3dsvideo.c b/src/video/n3ds/SDL_n3dsvideo.c
+index bb80f9c..15b92d8 100644
+--- a/src/video/n3ds/SDL_n3dsvideo.c
++++ b/src/video/n3ds/SDL_n3dsvideo.c
+@@ -23,6 +23,7 @@
+ #ifdef SDL_VIDEO_DRIVER_N3DS
+ 
+ #include "../SDL_sysvideo.h"
++#include "SDL_hints.h"
+ #include "SDL_n3dsevents_c.h"
+ #include "SDL_n3dsframebuffer_c.h"
+ #include "SDL_n3dsswkb.h"
+@@ -31,7 +32,13 @@
+ 
+ #define N3DSVID_DRIVER_NAME "n3ds"
+ 
+-SDL_FORCE_INLINE int AddN3DSDisplay(gfxScreen_t screen);
++/*
++ * Opt-in 800x240 wide mode for the top screen. Set "1" before SDL_Init to
++ * enable. Silently ignored on consoles that cannot do it; the driver logs why.
++ */
++#define N3DS_HINT_WIDE_SCREEN "SDL_N3DS_WIDE_SCREEN"
++
++SDL_FORCE_INLINE int AddN3DSDisplay(gfxScreen_t screen, int top_width);
+ 
+ static int N3DS_VideoInit(_THIS);
+ static void N3DS_VideoQuit(_THIS);
+@@ -44,6 +51,8 @@ static void N3DS_DestroyWindow(_THIS, SDL_Window *window);
+ typedef struct
+ {
+     gfxScreen_t screen;
++    /* Landscape width of this screen: 800 or 400 for the top, 320 for the bottom. */
++    int width;
+ } DisplayDriverData;
+ 
+ typedef struct
+@@ -126,12 +135,42 @@ VideoBootStrap N3DS_bootstrap = { N3DSVID_DRIVER_NAME, "N3DS Video Driver", N3DS
+ static int N3DS_VideoInit(_THIS)
+ {
+     SDL_VideoData *driverdata = (SDL_VideoData *)_this->driverdata;
++    int top_width = GSP_SCREEN_HEIGHT_TOP;
+ 
+     gfxInit(GSP_RGBA8_OES, GSP_RGBA8_OES, false);
+     hidInit();
+ 
+-    driverdata->top_display = AddN3DSDisplay(GFX_TOP);
+-    driverdata->touch_display = AddN3DSDisplay(GFX_BOTTOM);
++    if (SDL_GetHintBoolean(N3DS_HINT_WIDE_SCREEN, SDL_FALSE)) {
++        /*
++         * gfxInit always allocates the top framebuffers at
++         * GSP_SCREEN_HEIGHT_TOP_2X, so switching to wide mode here never needs
++         * a reallocation: gfxSetWide is purely a mode flag that the next
++         * gfxScreenSwapBuffers presents with.
++         */
++        u8 model = CFG_MODEL_3DS;
++        Result rc = cfguInit();
++        if (R_SUCCEEDED(rc)) {
++            rc = CFGU_GetSystemModel(&model);
++            cfguExit();
++        }
++        if (R_SUCCEEDED(rc) && model == CFG_MODEL_2DS) {
++            /*
++             * The original 2DS cannot do wide mode (the New 2DS XL can, and is
++             * reported as CFG_MODEL_N2DSXL). Fall back to 400x240 rather than
++             * showing a blank or garbled top screen.
++             */
++            SDL_Log("N3DS wide mode requested but unsupported on Old 2DS: using 400x240");
++        } else {
++            if (R_FAILED(rc)) {
++                SDL_Log("N3DS: could not query console model (0x%08X), assuming wide mode is available", (unsigned int) rc);
++            }
++            top_width = GSP_SCREEN_HEIGHT_TOP_2X;
++            gfxSetWide(true);
++        }
++    }
++
++    driverdata->top_display = AddN3DSDisplay(GFX_TOP, top_width);
++    driverdata->touch_display = AddN3DSDisplay(GFX_BOTTOM, GSP_SCREEN_HEIGHT_BOTTOM);
+ 
+     N3DS_InitTouch();
+     N3DS_SwkbInit();
+@@ -140,7 +179,7 @@ static int N3DS_VideoInit(_THIS)
+ }
+ 
+ SDL_FORCE_INLINE int
+-AddN3DSDisplay(gfxScreen_t screen)
++AddN3DSDisplay(gfxScreen_t screen, int top_width)
+ {
+     SDL_DisplayMode mode;
+     ModeDriverData *modedata;
+@@ -154,13 +193,14 @@ AddN3DSDisplay(gfxScreen_t screen)
+     SDL_zero(display);
+ 
+     display_driver_data->screen = screen;
++    display_driver_data->width = (screen == GFX_TOP) ? top_width : GSP_SCREEN_HEIGHT_BOTTOM;
+ 
+     modedata = SDL_malloc(sizeof(ModeDriverData));
+     if (!modedata) {
+         return SDL_OutOfMemory();
+     }
+ 
+-    mode.w = (screen == GFX_TOP) ? GSP_SCREEN_HEIGHT_TOP : GSP_SCREEN_HEIGHT_BOTTOM;
++    mode.w = display_driver_data->width;
+     mode.h = GSP_SCREEN_WIDTH;
+     mode.refresh_rate = 60;
+     mode.format = SDL_PIXELFORMAT_RGBA8888;
+@@ -197,7 +237,7 @@ static void N3DS_GetDisplayModes(_THIS, SDL_VideoDisplay *display)
+             continue;
+ 
+         SDL_zero(mode);
+-        mode.w = (displaydata->screen == GFX_TOP) ? GSP_SCREEN_HEIGHT_TOP : GSP_SCREEN_HEIGHT_BOTTOM;
++        mode.w = displaydata->width;
+         mode.h = GSP_SCREEN_WIDTH;
+         mode.refresh_rate = 60;
+         mode.format = format_map[i].pixfmt;

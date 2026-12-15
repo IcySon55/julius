@@ -60,6 +60,11 @@ case "$DEPLOY" in
   DEPLOY_FILE=julius-$VERSION-switch.zip
   cp "release/julius_switch.zip" "deploy/$DEPLOY_FILE"
   ;;
+"n3ds")
+  PACKAGE=n3ds
+  DEPLOY_FILE=julius-$VERSION-3ds.zip
+  cp "release/julius_3ds.zip" "deploy/$DEPLOY_FILE"
+  ;;
 "android")
   PACKAGE=android
   if [ -f "${build_dir}/julius.apk" ]

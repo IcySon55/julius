@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.10)
 include(CMakeDependentOption)
 
-set(TARGET_PLATFORM "default" CACHE STRING "Platform to cross-compile for. Options: vita switch android ios emscripten. Leave blank for no cross compilation")
-set_property(CACHE TARGET_PLATFORM PROPERTY STRINGS default vita switch android ios emscripten)
+set(TARGET_PLATFORM "default" CACHE STRING "Platform to cross-compile for. Options: vita switch n3ds android ios emscripten. Leave blank for no cross compilation")
+set_property(CACHE TARGET_PLATFORM PROPERTY STRINGS default vita switch n3ds android ios emscripten)
 
 string(TOLOWER ${TARGET_PLATFORM} TARGET_PLATFORM)
 
@@ -19,6 +19,10 @@ endif()
 
 if(${TARGET_PLATFORM} STREQUAL "switch" AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
     message(FATAL_ERROR "Please use /opt/devkitpro/portlibs/switch/bin/aarch64-none-elf-cmake to configure")
+endif()
+
+if(${TARGET_PLATFORM} STREQUAL "n3ds" AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
+    message(FATAL_ERROR "Please use /opt/devkitpro/portlibs/3ds/bin/arm-none-eabi-cmake to configure")
 endif()
 
 if(${TARGET_PLATFORM} STREQUAL "emscripten" AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
@@ -63,6 +67,10 @@ set(USER_FRIENDLY_NAME Julius)
 project(${SHORT_NAME} C)
 
 if (NINTENDO_SWITCH)
+    find_package(PkgConfig REQUIRED)
+endif()
+
+if (NINTENDO_3DS)
     find_package(PkgConfig REQUIRED)
 endif()
 
@@ -228,6 +236,12 @@ elseif (NINTENDO_SWITCH)
     set(PLATFORM_FILES
         ${PLATFORM_FILES}
         ${PROJECT_SOURCE_DIR}/src/platform/switch/switch.c
+    )
+elseif (${TARGET_PLATFORM} STREQUAL "n3ds")
+    set(PLATFORM_FILES
+        ${PLATFORM_FILES}
+        ${PROJECT_SOURCE_DIR}/src/platform/3ds/3ds.c
+        ${PROJECT_SOURCE_DIR}/src/platform/3ds/3ds_trace.c
     )
 elseif (${TARGET_PLATFORM} STREQUAL "android")
     set(PLATFORM_FILES
@@ -699,6 +713,9 @@ elseif(${TARGET_PLATFORM} STREQUAL "ios")
     list(APPEND SDL2_MIXER_LIBRARY
         SDL2_mixer
     )
+elseif(NINTENDO_3DS)
+    # devkitPro's 3DS toolchain wires up arm-none-eabi-pkg-config for us
+    pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2 SDL2_mixer)
 else()
     find_package(SDL2 REQUIRED)
     find_package(SDL2_mixer REQUIRED)
@@ -904,6 +921,110 @@ nx_create_nro (${PROJECT_NAME}
     NACP ${PROJECT_NAME}.nacp
     ICON ${CMAKE_SOURCE_DIR}/res/switch/icon0.jpg
 )
+
+elseif(NINTENDO_3DS)
+
+    target_link_libraries(${SHORT_NAME} PkgConfig::SDL2)
+
+    # Shutdown diagnostics. Closing the app from the HOME menu used to hang, so
+    # every function on the exit path is intercepted with the linker's --wrap
+    # and src/platform/3ds/3ds_trace.c records an entry/exit pair for it. The
+    # root cause (a DSP left asleep by the HOME trip, which parked the ndsp
+    # thread that ndspExit() joins) is fixed in platform_prepare_exit(), so the
+    # tracing is off by default and only built when explicitly requested.
+    option(N3DS_EXIT_TRACE "Build the 3DS shutdown tracing and close watchdog" OFF)
+    if(N3DS_EXIT_TRACE)
+        target_compile_definitions(${SHORT_NAME} PRIVATE N3DS_EXIT_TRACE)
+        set(N3DS_TRACE_WRAPS
+            game_exit video_shutdown settings_save config_save
+            sound_system_shutdown sound_device_close Mix_CloseAudio
+            platform_screen_destroy SDL_DestroyTexture SDL_DestroyRenderer
+            SDL_DestroyWindow SDL_Quit SDL_QuitSubSystem SDL_AudioQuit
+            SDL_VideoQuit SDL_TouchQuit SDL_MouseQuit SDL_KeyboardQuit
+            SDL_JoystickQuit SDL_WaitThread
+            ndspInit ndspExit gfxExit gspExit hidExit irrstExit fsExit srvExit
+            archiveUnmountAll aptExit __appExit __libctru_exit
+            romfsUnmount exit _exit __call_exitprocs __libc_fini_array __syscall_exit
+            threadJoin gspWaitForEvent aptMainLoop APT_ReceiveParameter
+            CondVar_Wait LightEvent_Wait
+            DSP_RecvDataIsReady DSP_WriteProcessPipe DSP_RegisterInterruptEvents
+            GSPGPU_AcquireRight GSPGPU_ReleaseRight
+        )
+        set(N3DS_TRACE_LINK_FLAGS "")
+        foreach(sym ${N3DS_TRACE_WRAPS})
+            string(APPEND N3DS_TRACE_LINK_FLAGS " -Wl,--wrap=${sym}")
+        endforeach()
+        set_target_properties(${SHORT_NAME} PROPERTIES LINK_FLAGS "${N3DS_TRACE_LINK_FLAGS}")
+    endif()
+
+    ctr_generate_smdh(OUTPUT ${SHORT_NAME}.smdh
+        NAME "Julius"
+        DESCRIPTION "Reimplementation of Caesar 3"
+        AUTHOR "Bianca van Schaik"
+        ICON ${CMAKE_SOURCE_DIR}/res/3ds/icon_48.png
+    )
+
+    ctr_create_3dsx(${SHORT_NAME}
+        OUTPUT ${SHORT_NAME}.3dsx
+        SMDH ${SHORT_NAME}.smdh
+    )
+
+    # Optional CIA packaging. makerom and bannertool are not part of devkitPro's
+    # package repository, so the CI job downloads them and points these at the
+    # binaries. When they are absent we just skip the CIA and build the 3DSX only.
+    find_program(MAKEROM_EXE NAMES makerom)
+    find_program(BANNERTOOL_EXE NAMES bannertool)
+
+    if(MAKEROM_EXE AND BANNERTOOL_EXE)
+        # makerom derives the title ID from the category (Application -> 0x00040000)
+        # combined with this unique id, giving 0004000000DD1E00. The 0x prefix is
+        # required: makerom parses this with strtoull(..., 0), so a bare "00DD1E0"
+        # is read as octal, stops at the 'D' and silently yields a title ID of 0.
+        set(N3DS_UNIQUE_ID "0x00DD1E0")
+        set(N3DS_PRODUCT_CODE "CTR-P-JULI")
+
+        add_custom_command(
+            OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${SHORT_NAME}.bnr
+            COMMAND ${BANNERTOOL_EXE} makebanner
+                -i ${CMAKE_SOURCE_DIR}/res/3ds/banner.png
+                -a ${CMAKE_SOURCE_DIR}/res/3ds/banner_audio.wav
+                -o ${CMAKE_CURRENT_BINARY_DIR}/${SHORT_NAME}.bnr
+            DEPENDS ${CMAKE_SOURCE_DIR}/res/3ds/banner.png
+                ${CMAKE_SOURCE_DIR}/res/3ds/banner_audio.wav
+            COMMENT "Building 3DS banner"
+            VERBATIM
+        )
+
+        add_custom_command(
+            OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${SHORT_NAME}.cia
+            COMMAND ${MAKEROM_EXE} -f cia
+                -target t
+                -exefslogo
+                -o ${CMAKE_CURRENT_BINARY_DIR}/${SHORT_NAME}.cia
+                -rsf ${CMAKE_SOURCE_DIR}/res/3ds/template.rsf
+                -elf $<TARGET_FILE:${SHORT_NAME}>
+                -icon ${CMAKE_CURRENT_BINARY_DIR}/${SHORT_NAME}.smdh
+                -banner ${CMAKE_CURRENT_BINARY_DIR}/${SHORT_NAME}.bnr
+                -DAPP_TITLE=Julius
+                -DAPP_PRODUCT_CODE=${N3DS_PRODUCT_CODE}
+                -DAPP_UNIQUE_ID=${N3DS_UNIQUE_ID}
+                -DAPP_ENCRYPTED=false
+                -DAPP_SYSTEM_MODE=64MB
+                -DAPP_SYSTEM_MODE_EXT=124MB
+                -major ${PROJECT_VERSION_MAJOR}
+                -minor ${PROJECT_VERSION_MINOR}
+                -micro ${PROJECT_VERSION_PATCH}
+            DEPENDS ${SHORT_NAME}.smdh ${CMAKE_CURRENT_BINARY_DIR}/${SHORT_NAME}.bnr
+                $<TARGET_FILE:${SHORT_NAME}>
+                ${CMAKE_SOURCE_DIR}/res/3ds/template.rsf
+            COMMENT "Building 3DS CIA"
+            VERBATIM
+        )
+
+        add_custom_target(${SHORT_NAME}_cia ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/${SHORT_NAME}.cia)
+    else()
+        message(STATUS "makerom and/or bannertool not found - building 3DSX only, skipping CIA")
+    endif()
 
 else()
     if (UNIX AND NOT APPLE AND (CMAKE_COMPILER_IS_GNUCC OR CMAKE_C_COMPILER_ID STREQUAL "Clang"))

@@ -1,0 +1,38 @@
+makerom v0.19.0 silently discards the -minor version from the CIA.
+
+src/version.h defines the tool's own version as the macros VER_MAJOR /
+VER_MINOR / VER_PATCH, and user_settings.c includes it. That puts those macros
+in scope over the title_ver_index enum in user_settings.h
+(VER_MAJOR = 0, VER_MINOR = 1, VER_MICRO = 2), which is used to index
+cia.titleVersion[3]. So every "set->cia.titleVersion[VER_MINOR] = ..." actually
+wrote to titleVersion[19] - out of bounds on a u16[3] - and the minor version
+never reached the TMD or the ticket.
+
+Rename the tool version macros so the enum keeps its intended values.
+
+Upstream: https://github.com/3DSGuy/Project_CTR
+
+--- a/makerom/src/version.h
++++ b/makerom/src/version.h
+@@ -1,7 +1,7 @@
+ #pragma once
+ #define APP_NAME	"CTR MAKEROM"
+ #define BIN_NAME	"makerom"
+-#define VER_MAJOR	0
+-#define VER_MINOR	19
+-#define VER_PATCH	0
++#define MAKEROM_VER_MAJOR	0
++#define MAKEROM_VER_MINOR	19
++#define MAKEROM_VER_PATCH	0
+ #define AUTHORS		"3DSGuy"
+--- a/makerom/src/user_settings.c
++++ b/makerom/src/user_settings.c
+@@ -933,7 +933,7 @@ void PrintNoNeedParam(char *arg)
+ 
+ void DisplayBanner(void)
+ {
+-	printf("%s v%d.%d.%d (C) %s\n", APP_NAME, VER_MAJOR, VER_MINOR, VER_PATCH, AUTHORS);
++	printf("%s v%d.%d.%d (C) %s\n", APP_NAME, MAKEROM_VER_MAJOR, MAKEROM_VER_MINOR, MAKEROM_VER_PATCH, AUTHORS);
+ 	printf("Built: %s %s\n\n", __TIME__, __DATE__);
+ }
+ 

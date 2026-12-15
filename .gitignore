@@ -37,3 +37,10 @@ local.properties
 /android/julius.keystore
 /android/play-publisher.json
 /android/julius/src/main/play
+extracted-graphics/
+
+# Local 3DS scratch files (crash dumps, logs, reference screenshots)
+/3ds/
+
+# Downloaded / locally built dependencies
+/deps/

@@ -28,13 +28,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "platform/3ds/3ds.h"
+#include "platform/3ds/3ds_trace.h"
 #include "platform/android/android.h"
 #include "platform/emscripten/emscripten.h"
 #include "platform/ios/ios.h"
 #include "platform/switch/switch.h"
 #include "platform/vita/vita.h"
 
-#if defined(_WIN32) || defined(__vita__) || defined(__SWITCH__) || defined(__ANDROID__)
+#if defined(_WIN32) || defined(__vita__) || defined(__SWITCH__) || defined(__3DS__) || defined(__ANDROID__)
 #include <string.h>
 #endif
 
@@ -83,7 +85,7 @@ static void handler(int sig)
     exit_with_status(1);
 }
 
-#if defined(_WIN32) || defined(__vita__) || defined(__SWITCH__) || defined(__ANDROID__)
+#if defined(_WIN32) || defined(__vita__) || defined(__SWITCH__) || defined(__3DS__) || defined(__ANDROID__)
 /* Log to separate file on windows, since we don't have a console there */
 static FILE *log_file = 0;
 
@@ -364,10 +366,24 @@ static void handle_event(SDL_Event *event)
 static void teardown(void)
 {
     SDL_Log("Exiting game");
+#ifdef __3DS__
+    n3ds_trace("teardown: platform_prepare_exit");
+    platform_prepare_exit();
+#endif
+    n3ds_trace("teardown: game_exit");
     game_exit();
+    n3ds_trace("teardown: platform_screen_destroy");
     platform_screen_destroy();
+    n3ds_trace("teardown: SDL_Quit");
     SDL_Quit();
+    n3ds_trace("teardown: teardown_logging");
     teardown_logging();
+    n3ds_trace("teardown: done");
+#ifdef __3DS__
+    // The SD card is unmounted during the exit sequence that follows main
+    // returning; close the trace file now so nothing writes to a dead handle.
+    n3ds_trace_close();
+#endif
     
 #ifdef __IPHONEOS__
     // iOS apps are not allowed to self-terminate. To avoid being stuck on a blank screen here, we start the game again.
@@ -580,8 +596,10 @@ static void setup(const julius_args *args)
         exit_with_status(-1);
     }
 
-#ifdef __vita__
+#if defined(__vita__)
     const char *base_dir = VITA_PATH_PREFIX;
+#elif defined(__3DS__)
+    const char *base_dir = N3DS_PATH_PREFIX;
 #else
     const char *base_dir = args->data_directory;
 #endif
@@ -638,7 +656,7 @@ int main(int argc, char **argv)
 {
     julius_args args;
     if (!platform_parse_arguments(argc, argv, &args)) {
-#if !defined(_WIN32) && !defined(__vita__) && !defined(__SWITCH__) && !defined(__ANDROID__) && !defined(__APPLE__)
+#if !defined(_WIN32) && !defined(__vita__) && !defined(__SWITCH__) && !defined(__3DS__) && !defined(__ANDROID__) && !defined(__APPLE__)
         // Only exit on Linux platforms where we know the system will not throw any weird arguments our way
         exit_with_status(1);
 #endif
@@ -658,5 +676,6 @@ int main(int argc, char **argv)
     }
 #endif
 
+    n3ds_trace("main: returning");
     return 0;
 }

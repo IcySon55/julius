@@ -4,6 +4,9 @@
 #include "graphics/color.h"
 #include "input/cursor.h"
 #include "platform/screen.h"
+// The following includes all define PLATFORM_USE_SOFTWARE_CURSOR, which selects
+// between a hardware cursor here and a texture drawn by platform/screen.c
+#include "platform/3ds/3ds.h"
 #include "platform/switch/switch.h"
 #include "platform/vita/vita.h"
 

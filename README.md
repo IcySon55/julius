@@ -34,6 +34,7 @@ Supported platforms:
 - MacOS
 - PS Vita
 - Nintendo Switch
+- Nintendo 3DS
 - Android
 - Any compatible browser (Emscripten)
 
@@ -53,6 +54,11 @@ folder, in which case the game will ask you to point to the Caesar 3 folder.
 Note that you must have permission to write in the game data directory as the saves will be
 stored there. Also, your game must be patched to 1.0.1.0 to use Julius. If Julius tells you that
 you are missing it, you can [download the update here](https://github.com/bvschaik/julius/wiki/Patches).
+
+On Nintendo 3DS, put the Caesar 3 files in `sdmc:/3ds/julius/`. The `julius.3dsx` runs from any
+homebrew launcher, and the `julius.cia` installs as a regular title. Audio needs the DSP component
+`sdmc:/3ds/dspfirm.cdc`, which most custom firmwares install for you; without it the game starts
+but stays silent.
 
 See [Running Julius](https://github.com/bvschaik/julius/wiki/Running-Julius) for further instructions and startup options.
 

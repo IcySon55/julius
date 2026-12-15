@@ -7,6 +7,7 @@
 #include "graphics/graphics.h"
 #include "graphics/screen.h"
 #include "input/cursor.h"
+#include "platform/3ds/3ds.h"
 #include "platform/android/android.h"
 #include "platform/cursor.h"
 #include "platform/switch/switch.h"
@@ -436,7 +437,7 @@ void system_set_mouse_position(int *x, int *y)
 
 int system_is_fullscreen_only(void)
 {
-#if defined(__ANDROID__) || defined(__SWITCH__) || defined(__vita__)
+#if defined(__ANDROID__) || defined(__SWITCH__) || defined(__vita__) || defined(__3DS__)
     return 1;
 #else
     return 0;

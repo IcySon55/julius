@@ -147,6 +147,11 @@ int image_init(void)
     data.empire_data = (color_t *) malloc(EMPIRE_DATA_SIZE);
     data.tmp_data = (uint8_t *) malloc(SCRATCH_DATA_SIZE);
     if (!data.main_data || !data.empire_data || !data.enemy_data || !data.tmp_data) {
+        // Which buffer ran out tells low-memory platforms how much they are short by
+        const char *failed = !data.main_data ? "main" :
+            !data.empire_data ? "empire" :
+            !data.enemy_data ? "enemy" : "scratch";
+        log_error("unable to allocate graphics memory", failed, 0);
         free(data.main_data);
         free(data.empire_data);
         free(data.enemy_data);

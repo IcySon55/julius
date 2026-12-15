@@ -12,6 +12,16 @@ case "$BUILD_TARGET" in
 	cp -f build/julius.nro release/julius/julius.nro
 	cd release && zip -r julius_switch.zip julius
 	;;
+"n3ds")
+	docker exec n3dsdev /bin/bash -c "cd build && make -j4"
+	mkdir -p release/julius
+	cp -f build/julius.3dsx release/julius/julius.3dsx
+	if [ -f build/julius.cia ]
+	then
+		cp -f build/julius.cia release/julius/julius.cia
+	fi
+	cd release && zip -r julius_3ds.zip julius
+	;;
 "mac")
 	cd build
 	make -j4

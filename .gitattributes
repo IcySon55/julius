@@ -1,2 +1,5 @@
 # Prevent some header files from being detected as C++ or Objective-C
 *.h linguist-language=C
+
+# Patches are fed to `git apply`, which rejects CRLF line endings
+*.patch text eol=lf
