@@ -137,6 +137,12 @@ function install_sdl_3ds {
     else
       echo 'wide-screen patch does not apply (already upstream?) - skipping'
     fi
+    if git apply --check /tmp/sdl2-3ds/0002-n3ds-stick-deadzone-and-vsync.patch 2>/dev/null
+    then
+      git apply /tmp/sdl2-3ds/0002-n3ds-stick-deadzone-and-vsync.patch
+    else
+      echo 'stick dead-zone/vsync patch does not apply (already upstream?) - skipping'
+    fi
     cd /tmp
     source /opt/devkitpro/3dsvars.sh
     arm-none-eabi-cmake -S SDL2-$SDL_VERSION -B build-sdl2 -DCMAKE_BUILD_TYPE=Release \

@@ -1,0 +1,172 @@
+From: Julius 3DS port <https://github.com/bvschaik/julius>
+Subject: [PATCH] n3ds: circle pad dead-zone and real vblank present pacing
+
+Two fixes for the Nintendo 3DS port, both aimed at how the mouse cursor
+feels when driven from the circle pad.
+
+1. src/joystick/n3ds/SDL_sysjoystick.c
+
+   The circle pad only reports roughly +/-160, and Correct_Axis_X() scales
+   that up to the full SDL axis range (x204.8 per raw unit). Any resting
+   jitter is amplified by the same factor, so a consumer using a dead-zone
+   expressed in SDL units has to cover ~10 raw units before it is even
+   reachable, and values just above that still creep.
+
+   Apply a radial dead-zone to the raw reading before it is scaled, so the
+   pair is zeroed together and a final zero event is always emitted when the
+   pad returns to rest. Defaults to 20 raw units; override with the
+   SDL_N3DS_AXIS_DEADZONE hint (0 disables it, max 160).
+
+2. src/video/n3ds/SDL_n3dsframebuffer.c
+
+   SDL_N3DS_UpdateWindowFramebuffer copied and swapped without ever waiting
+   for vblank. The software renderer advertises SDL_RENDERER_PRESENTVSYNC,
+   which also stops SDL from emulating vsync on our behalf, so the main loop
+   ran completely unpaced: frame times followed CPU load and the flip could
+   land mid-scanout.
+
+   Wait for vblank before touching the back buffer, matching the canonical
+   libctru wait/draw/swap order. Override with the SDL_N3DS_VSYNC hint.
+
+---
+--- a/src/joystick/n3ds/SDL_sysjoystick.c
++++ b/src/joystick/n3ds/SDL_sysjoystick.c
+@@ -28,6 +28,7 @@
+ 
+ #include "../SDL_sysjoystick.h"
+ #include "SDL_events.h"
++#include "SDL_hints.h"
+ 
+ #define NB_BUTTONS 23
+ 
+@@ -55,6 +56,44 @@
+     return Correct_Axis_X(-Y);
+ }
+ 
++/*
++  Raw stick dead-zone, applied *before* Correct_Axis_* so that it is expressed
++  in the stick's own units rather than in the amplified range those functions
++  produce. The circle pad idles within a handful of raw units of centre, and
++  Correct_Axis_X multiplies every unit by ~205, so a 1-unit idle reading would
++  otherwise reach the application as ~205 axis units and look like stick drift.
++
++  Configure with the SDL_N3DS_AXIS_DEADZONE hint (raw units, 0 disables it).
++*/
++#define N3DS_HINT_AXIS_DEADZONE "SDL_N3DS_AXIS_DEADZONE"
++#define N3DS_DEFAULT_AXIS_DEADZONE 20
++
++static int n3ds_axis_deadzone = -1;
++
++static inline int N3DS_AxisDeadzone(void)
++{
++    if (n3ds_axis_deadzone < 0) {
++        const char *hint = SDL_GetHint(N3DS_HINT_AXIS_DEADZONE);
++        int value = hint ? SDL_atoi(hint) : N3DS_DEFAULT_AXIS_DEADZONE;
++        n3ds_axis_deadzone = SDL_clamp(value, 0, 160);
++    }
++    return n3ds_axis_deadzone;
++}
++
++/*
++  Radial rather than per-axis, so that diagonal jitter is treated the same way
++  as axial jitter. Zeroing the pair also guarantees that a stick returning to
++  rest emits a final zero event, which a per-axis clamp could miss.
++*/
++static inline void Correct_Stick_Deadzone(circlePosition *stick)
++{
++    const int deadzone = N3DS_AxisDeadzone();
++    if (deadzone > 0 && stick->dx * stick->dx + stick->dy * stick->dy <= deadzone * deadzone) {
++        stick->dx = 0;
++        stick->dy = 0;
++    }
++}
++
+ SDL_FORCE_INLINE void UpdateN3DSPressedButtons(SDL_Joystick *joystick);
+ SDL_FORCE_INLINE void UpdateN3DSReleasedButtons(SDL_Joystick *joystick);
+ SDL_FORCE_INLINE void UpdateN3DSCircle(SDL_Joystick *joystick);
+@@ -150,6 +189,7 @@
+     static circlePosition previous_state = { 0, 0 };
+     circlePosition current_state;
+     hidCircleRead(&current_state);
++    Correct_Stick_Deadzone(&current_state);
+     if (previous_state.dx != current_state.dx) {
+         SDL_PrivateJoystickAxis(joystick,
+                                 0,
+@@ -169,6 +209,7 @@
+     static circlePosition previous_state = { 0, 0 };
+     circlePosition current_state;
+     hidCstickRead(&current_state);
++    Correct_Stick_Deadzone(&current_state);
+     if (previous_state.dx != current_state.dx) {
+         SDL_PrivateJoystickAxis(joystick,
+                                 2,
+
+--- a/src/video/n3ds/SDL_n3dsframebuffer.c
++++ b/src/video/n3ds/SDL_n3dsframebuffer.c
+@@ -23,11 +23,26 @@
+ #ifdef SDL_VIDEO_DRIVER_N3DS
+ 
+ #include "../SDL_sysvideo.h"
++#include "SDL_hints.h"
+ #include "SDL_n3dsframebuffer_c.h"
+ #include "SDL_n3dsvideo.h"
+ 
+ #define N3DS_SURFACE "_SDL_N3DSSurface"
+ 
++/*
++ * Present pacing. Without it SDL_N3DS_UpdateWindowFramebuffer returns as soon
++ * as the copy is done, so the main loop runs completely unpaced: frame times
++ * vary with CPU load and the flip can land mid-scanout.
++ *
++ * The software renderer advertises SDL_RENDERER_PRESENTVSYNC, which also stops
++ * SDL from emulating vsync for us, so the wait has to happen here.
++ *
++ * Set the SDL_N3DS_VSYNC hint to "0" to opt out.
++ */
++#define N3DS_HINT_VSYNC "SDL_N3DS_VSYNC"
++
++static int n3ds_vsync_enabled = -1;
++
+ typedef struct
+ {
+     int width, height;
+@@ -39,6 +54,7 @@
+ SDL_FORCE_INLINE int GetDestOffset(int x, int y, int dest_width);
+ SDL_FORCE_INLINE int GetSourceOffset(int x, int y, int source_width);
+ SDL_FORCE_INLINE void FlushN3DSBuffer(const void *buffer, u32 bufsize, gfxScreen_t screen);
++SDL_FORCE_INLINE void WaitForVBlankIfEnabled(void);
+ 
+ int SDL_N3DS_CreateWindowFramebuffer(_THIS, SDL_Window *window, Uint32 *format, void **pixels, int *pitch)
+ {
+@@ -76,6 +92,13 @@
+         return SDL_SetError("%s: Unable to get the window surface.", __func__);
+     }
+ 
++    /*
++     * Wait for the start of a frame before touching the back buffer, so the
++     * copy has a whole frame of budget and the swap below presents cleanly at
++     * the following vblank.
++     */
++    WaitForVBlankIfEnabled();
++
+     /* Get the N3DS internal framebuffer and its size */
+     framebuffer = gfxGetFramebuffer(drv_data->screen, GFX_LEFT, &width, &height);
+     bufsize = width * height * 4;
+@@ -151,6 +174,17 @@
+ }
+ 
+ SDL_FORCE_INLINE void
++WaitForVBlankIfEnabled(void)
++{
++    if (n3ds_vsync_enabled < 0) {
++        n3ds_vsync_enabled = SDL_GetHintBoolean(N3DS_HINT_VSYNC, SDL_TRUE);
++    }
++    if (n3ds_vsync_enabled) {
++        gspWaitForVBlank();
++    }
++}
++
++SDL_FORCE_INLINE void
+ FlushN3DSBuffer(const void *buffer, u32 bufsize, gfxScreen_t screen)
+ {
+     GSPGPU_FlushDataCache(buffer, bufsize);
