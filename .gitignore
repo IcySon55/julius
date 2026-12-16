@@ -6,6 +6,9 @@
 /CMakeSettings.json*
 /CMakePresets.json*
 
+# Local-only 3DS release helper
+.ci_scripts/build_3ds_release.ps1
+
 # Generated resources
 src/platform/version.c
 res/version.rc
