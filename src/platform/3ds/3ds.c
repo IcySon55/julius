@@ -10,14 +10,16 @@
 #include "SDL.h"
 
 /*
- * The 3DS gives us 240 physical rows on the top screen, while the Caesar 3 UI
- * needs 480 logical rows. That pins the display scale at 50% (see MINIMUM in
- * platform/screen.c), which makes the top screen an 800x480 logical canvas:
- * exactly the 640x480 game view plus margin. libctru's 800x240 wide mode does
- * not help here -- it doubles the framebuffer horizontally onto the same 400
- * physical columns, so it only widens the canvas to 1600x480 without adding
- * detail. We therefore stay in narrow mode and use the bottom screen as a
- * touchpad.
+ * The top panel is physically 800x240. Stereoscopic 3D splits that into two
+ * 400x240 images; libctru's wide mode uses all 800 columns for a single image,
+ * with scanlines half as tall as usual. We enable it (see SDL_N3DS_WIDE_SCREEN
+ * in platform/julius.c) and map the 800x480 logical canvas onto it with a
+ * horizontal scale of 1 and a vertical scale of 0.5, which is exactly what the
+ * scanlines do anyway. The result is the same picture as the old 400x240 narrow
+ * mode, but with twice the real horizontal detail.
+ *
+ * The Old 2DS cannot do wide mode, so the SDL driver falls back to 400x240 and
+ * platform/screen.c uses a uniform 0.5 scale there instead.
  */
 
 /*

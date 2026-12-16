@@ -428,6 +428,10 @@ static int init_sdl(void)
 #if SDL_VERSION_ATLEAST(2, 0, 2)
     SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
 #endif
+#ifdef __3DS__
+    // Use all 800 physical columns of the top screen; see platform/3ds/3ds.h
+    SDL_SetHint("SDL_N3DS_WIDE_SCREEN", "1");
+#endif
 
     if (SDL_Init(SDL_INIT_AUDIO | SDL_INIT_VIDEO | SDL_INIT_JOYSTICK) != 0) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Could not initialize SDL: %s", SDL_GetError());

@@ -16,16 +16,32 @@
  * bottom touchscreen (index 1). Julius renders to the top screen and uses the
  * bottom screen as a touchpad.
  *
- * The top screen is 400x240, or 800x240 when libctru's wide mode is enabled via
- * the SDL_N3DS_WIDE_SCREEN hint (see ext/sdl2-3ds). Wide mode is unavailable on
- * the Old 2DS, where the driver falls back to 400x240, so these constants are
- * only the maximum and must not be used for layout decisions.
+ * The top panel is physically 800x240. Stereoscopic 3D splits it into two
+ * 400x240 images; libctru's wide mode instead uses all 800 columns for a single
+ * image, with scanlines half as tall as usual. So wide mode really does add
+ * horizontal resolution: the game is shown at 1:1 horizontally instead of being
+ * halved.
+ *
+ * Wide mode is enabled through the SDL_N3DS_WIDE_SCREEN hint (see
+ * ext/sdl2-3ds) and is unavailable on the Old 2DS, where the driver falls back
+ * to 400x240. Both modes end up with the same N3DS_LOGICAL_* canvas, so the
+ * window width must not be used for layout decisions.
  */
 #define N3DS_TOP_WIDTH_WIDE 800
 #define N3DS_TOP_WIDTH_NARROW 400
 #define N3DS_TOP_HEIGHT 240
 #define N3DS_BOTTOM_WIDTH 320
 #define N3DS_BOTTOM_HEIGHT 240
+
+/*
+ * Logical canvas Julius renders into. In wide mode an 800x240 window maps to
+ * this with a horizontal scale of 1 and a vertical scale of 0.5, which matches
+ * the half-height scanlines: the result looks exactly like the old 400x240
+ * narrow mode, only sharper horizontally. On the Old 2DS the same canvas is
+ * scaled uniformly by 0.5.
+ */
+#define N3DS_LOGICAL_WIDTH 800
+#define N3DS_LOGICAL_HEIGHT 480
 
 #define PLATFORM_ENABLE_INIT_CALLBACK
 void platform_init_callback(void);

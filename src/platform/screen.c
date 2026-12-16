@@ -41,17 +41,109 @@ static struct {
     float screen_density;
 } scale = {100, 100, 1};
 
+#ifdef __3DS__
+/*
+ * Scale from logical to window pixels per axis. The 3DS top screen is 800x240
+ * in wide mode, and the two axes are not scaled equally: see n3ds_top_screen_scale().
+ */
+static struct {
+    float x;
+    float y;
+} n3ds_scale = {1, 1};
+
+static int n3ds_active;
+#endif
+
 static color_t *framebuffer;
 
-static int scale_logical_to_pixels(int logical_value)
+static float pixel_scale_x(void)
 {
-    return (int) (logical_value * scale.percentage / 100 / scale.screen_density);
+#ifdef __3DS__
+    if (n3ds_active) {
+        return n3ds_scale.x;
+    }
+#endif
+    return scale.percentage / 100.0f / scale.screen_density;
 }
 
-static int scale_pixels_to_logical(int pixel_value)
+static float pixel_scale_y(void)
 {
-    return (int) (pixel_value * 100 / scale.percentage / scale.screen_density);
+#ifdef __3DS__
+    if (n3ds_active) {
+        return n3ds_scale.y;
+    }
+#endif
+    return scale.percentage / 100.0f / scale.screen_density;
 }
+
+static int scale_logical_to_pixels_x(int logical_value)
+{
+    return (int) (logical_value * pixel_scale_x());
+}
+
+static int scale_logical_to_pixels_y(int logical_value)
+{
+    return (int) (logical_value * pixel_scale_y());
+}
+
+static int scale_pixels_to_logical_x(int pixel_value)
+{
+    return (int) (pixel_value / pixel_scale_x());
+}
+
+static int scale_pixels_to_logical_y(int pixel_value)
+{
+    return (int) (pixel_value / pixel_scale_y());
+}
+
+#ifdef __3DS__
+/*
+ * Returns 1 when the window is a 3DS top screen, and fills in the logical size
+ * and the per-axis scale.
+ *
+ * The top panel is physically 800x240. Wide mode uses all 800 columns for one
+ * image with half-height scanlines, so we map it 1:1 horizontally (that is the
+ * whole point: the extra columns are real resolution) and squash it by 50%
+ * vertically, which is exactly what the scanlines do anyway. The Old 2DS cannot
+ * do wide mode and reports 400x240, where both axes get the usual 50%.
+ *
+ * Either way the game sees the same 800x480 canvas, so nothing else changes.
+ */
+static int n3ds_top_screen_scale(int pixel_width, int pixel_height, int *logical_width, int *logical_height)
+{
+    n3ds_active = 0;
+    if (pixel_height != N3DS_TOP_HEIGHT) {
+        return 0;
+    }
+    if (pixel_width == N3DS_TOP_WIDTH_WIDE) {
+        n3ds_scale.x = 1;
+        n3ds_scale.y = 0.5f;
+    } else if (pixel_width == N3DS_TOP_WIDTH_NARROW) {
+        n3ds_scale.x = 0.5f;
+        n3ds_scale.y = 0.5f;
+    } else {
+        return 0;
+    }
+    n3ds_active = 1;
+    *logical_width = N3DS_LOGICAL_WIDTH;
+    *logical_height = N3DS_LOGICAL_HEIGHT;
+    return 1;
+}
+
+/*
+ * SDL_RenderSetLogicalSize() always picks one uniform scale for both axes, which
+ * on an 800x240 output would either pillarbox the image into 400x240 or, with
+ * overscan, crop away 120 rows. We still set the logical size first, because
+ * that is what makes SDL translate mouse and touch events into logical
+ * coordinates, and then override the scale and viewport it computed.
+ */
+static void n3ds_apply_scale(void)
+{
+    SDL_RenderSetScale(SDL.renderer, n3ds_scale.x, n3ds_scale.y);
+    const SDL_Rect viewport = { 0, 0, N3DS_LOGICAL_WIDTH, N3DS_LOGICAL_HEIGHT };
+    SDL_RenderSetViewport(SDL.renderer, &viewport);
+}
+#endif
 
 static int get_max_scale_percentage(int pixel_width, int pixel_height)
 {
@@ -74,6 +166,8 @@ static void set_scale_percentage(int new_scale, int pixel_width, int pixel_heigh
 {
 #ifdef __vita__
     scale.requested_percentage = 100;
+#elif defined(__3DS__)
+    scale.requested_percentage = 100;
 #else
     scale.requested_percentage = calc_bound(new_scale, 50, 500);
 #endif
@@ -82,10 +176,21 @@ static void set_scale_percentage(int new_scale, int pixel_width, int pixel_heigh
         return;
     }
 
+#ifdef __3DS__
+    int logical_width, logical_height;
+    if (n3ds_top_screen_scale(pixel_width, pixel_height, &logical_width, &logical_height)) {
+        scale.percentage = 100;
+        // The vertical squash is a downscale, so linear filtering is what keeps
+        // it clean; nearest neighbour would drop whole rows of the UI.
+        SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
+        return;
+    }
+#endif
+
     apply_max_scale(pixel_width, pixel_height);
 
     SDL_SetWindowMinimumSize(SDL.window,
-        scale_logical_to_pixels(MINIMUM.WIDTH), scale_logical_to_pixels(MINIMUM.HEIGHT));
+        scale_logical_to_pixels_x(MINIMUM.WIDTH), scale_logical_to_pixels_y(MINIMUM.HEIGHT));
 
     const char *scale_quality = "linear";
 #if !defined(__APPLE__) && !defined(__ANDROID__)
@@ -114,8 +219,8 @@ int platform_screen_create(const char *title, int display_scale_percentage, int 
         height = mode.h;
     } else {
         setting_window(&width, &height);
-        width = scale_logical_to_pixels(width);
-        height = scale_logical_to_pixels(height);
+        width = scale_logical_to_pixels_x(width);
+        height = scale_logical_to_pixels_y(height);
     }
 
     platform_screen_destroy();
@@ -197,19 +302,41 @@ void platform_screen_destroy(void)
 
 int platform_screen_resize(int pixel_width, int pixel_height)
 {
+    int logical_width, logical_height;
+#ifdef __3DS__
+    int is_n3ds_top = n3ds_top_screen_scale(pixel_width, pixel_height, &logical_width, &logical_height);
+    if (!is_n3ds_top) {
+        apply_max_scale(pixel_width, pixel_height);
+        logical_width = scale_pixels_to_logical_x(pixel_width);
+        logical_height = scale_pixels_to_logical_y(pixel_height);
+    }
+#else
     apply_max_scale(pixel_width, pixel_height);
-
-    int logical_width = scale_pixels_to_logical(pixel_width);
-    int logical_height = scale_pixels_to_logical(pixel_height);
+    logical_width = scale_pixels_to_logical_x(pixel_width);
+    logical_height = scale_pixels_to_logical_y(pixel_height);
+#endif
 
     if (SDL.texture) {
         if (logical_width == screen_width() && logical_height == screen_height()) {
+#ifdef __3DS__
+            // SDL re-runs its own uniform logical-size scaling on every window
+            // resize event, so our override needs re-applying even here
+            if (is_n3ds_top) {
+                n3ds_apply_scale();
+            }
+#endif
             return 1;
         }
         destroy_screen_texture();
     }
 
     SDL_RenderSetLogicalSize(SDL.renderer, logical_width, logical_height);
+#ifdef __3DS__
+    if (is_n3ds_top) {
+        // Undo the uniform scale that SDL computed for the logical size
+        n3ds_apply_scale();
+    }
+#endif
 
     setting_set_display(setting_fullscreen(), logical_width, logical_height);
     SDL.texture = SDL_CreateTexture(SDL.renderer,
@@ -276,6 +403,16 @@ int platform_screen_get_scale(void)
     return scale.percentage;
 }
 
+void platform_screen_pixels_to_logical(int *x, int *y)
+{
+    if (x) {
+        *x = scale_pixels_to_logical_x(*x);
+    }
+    if (y) {
+        *y = scale_pixels_to_logical_y(*y);
+    }
+}
+
 void platform_screen_set_fullscreen(void)
 {
     SDL_GetWindowPosition(SDL.window, &window_pos.x, &window_pos.y);
@@ -300,8 +437,8 @@ void platform_screen_set_windowed(void)
     }
     int logical_width, logical_height;
     setting_window(&logical_width, &logical_height);
-    int pixel_width = scale_logical_to_pixels(logical_width);
-    int pixel_height = scale_logical_to_pixels(logical_height);
+    int pixel_width = scale_logical_to_pixels_x(logical_width);
+    int pixel_height = scale_logical_to_pixels_y(logical_height);
     int display = SDL_GetWindowDisplayIndex(SDL.window);
     SDL_Log("User to windowed %d x %d on display %d", pixel_width, pixel_height, display);
     SDL_SetWindowFullscreen(SDL.window, 0);
@@ -320,8 +457,8 @@ void platform_screen_set_window_size(int logical_width, int logical_height)
     if (system_is_fullscreen_only()) {
         return;
     }
-    int pixel_width = scale_logical_to_pixels(logical_width);
-    int pixel_height = scale_logical_to_pixels(logical_height);
+    int pixel_width = scale_logical_to_pixels_x(logical_width);
+    int pixel_height = scale_logical_to_pixels_y(logical_height);
     int display = SDL_GetWindowDisplayIndex(SDL.window);
     if (setting_fullscreen()) {
         SDL_SetWindowFullscreen(SDL.window, 0);
@@ -360,6 +497,10 @@ static void draw_software_mouse_cursor(void)
         if (c) {
             int size = platform_cursor_get_texture_size(c->width, c->height);
             size = calc_adjust_with_percentage(size, calc_percentage(100, scale.percentage));
+            // No per-axis correction is needed here even though the 3DS scales the
+            // axes differently: a wide-mode framebuffer pixel is half as wide as it
+            // is tall on the physical panel, which exactly cancels the vertical
+            // squash, so a square in logical coordinates is square on screen.
             SDL_Rect dst;
             dst.x = mouse->x - c->hotspot_x;
             dst.y = mouse->y - c->hotspot_y;
@@ -380,7 +521,7 @@ void platform_screen_recreate_texture(void)
     if (!SDL.texture && SDL.renderer && setting_fullscreen()) {
         SDL_DisplayMode mode;
         SDL_GetWindowDisplayMode(SDL.window, &mode);
-        screen_set_resolution(scale_pixels_to_logical(mode.w), scale_pixels_to_logical(mode.h));
+        screen_set_resolution(scale_pixels_to_logical_x(mode.w), scale_pixels_to_logical_y(mode.h));
         SDL.texture = SDL_CreateTexture(SDL.renderer,
             SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
             screen_width(), screen_height());
@@ -432,7 +573,7 @@ void system_set_mouse_position(int *x, int *y)
 {
     *x = calc_bound(*x, 0, screen_width() - 1);
     *y = calc_bound(*y, 0, screen_height() - 1);
-    SDL_WarpMouseInWindow(SDL.window, scale_logical_to_pixels(*x), scale_logical_to_pixels(*y));
+    SDL_WarpMouseInWindow(SDL.window, scale_logical_to_pixels_x(*x), scale_logical_to_pixels_y(*y));
 }
 
 int system_is_fullscreen_only(void)
