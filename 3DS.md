@@ -441,22 +441,57 @@ as `FONT_NORMAL_GREEN` but carries a smaller `line_height` (7), `space_width`
 - `font_definition` gained a `scale_percent` field (100 for every existing
   font, so desktop rendering is unchanged). Scaled size = base * scale / 100.
 - [src/graphics/image.c](src/graphics/image.c) `image_draw_letter` renders
-  `FONT_MEDIUM_GREEN` via a new `draw_scaled_letter` that nearest-neighbour
-  downsamples the glyph and paints it single-tone in the dark green (the normal
-  two-tone highlight pass would only muddy thin strokes at 60%). 3DS-only.
+  `FONT_MEDIUM_GREEN` via a new `draw_scaled_letter`. 3DS-only.
 - [src/graphics/text.c](src/graphics/text.c) scales glyph advance and height by
   `scale_percent` when measuring and positioning, so layout matches the drawn
   size. `text_draw_multiline` keeps its 11px line floor only for unscaled
   fonts; a scaled font's compact `line_height` is honoured so more lines fit.
 
-To use it, pass `FONT_MEDIUM_GREEN` to the text-drawing calls in
-`platform/3ds/bottom_screen.c` and tune `line_height`/row heights. The scale
-factor is `MEDIUM_GREEN_SCALE` in [src/graphics/image.c](src/graphics/image.c)
-and the `scale_percent` in the eight `DEFINITIONS_*` tables' `FONT_MEDIUM_GREEN`
-rows — adjust both (and the row `line_height`) together if a different density
-is wanted. It is two-tone (light `0xe7cfad` highlight offset +1,+1 under the
-dark `0x180800` stroke), matching `FONT_NORMAL_GREEN`; fall back to single-tone
-if 60% two-tone proves illegible.
+**How `draw_scaled_letter` works.** Font glyph pixels in `main_data` are raw
+uncompressed `color_t` (32-bit ARGB) values produced by `convert_images()` at
+load time — `convert_uncompressed()` decodes the 16-bit SG2 source into 32-bit
+via `to_32_bit()`, which maps 5-6-5 to 8-8-8 with alpha=0 in the top byte. The
+normal FONT_NORMAL_GREEN path for Latin letters (`color=0`) goes through
+`draw_uncompressed` with `DRAW_TYPE_NONE`, which copies the original pixel
+values directly to the screen after skipping `COLOR_SG2_TRANSPARENT` pixels.
+The green color is baked into the glyph bitmaps, not applied as a uniform fill.
+
+`draw_scaled_letter` replicates this at reduced resolution. For each output
+pixel it computes the source block that maps to it and checks whether **any**
+pixel in that block is non-transparent ("area sampling"). If found, it copies
+that source pixel's value. This is bolder than nearest-neighbour sampling,
+which drops strokes when scaling 6px-wide glyphs down to 3px and produces
+garbled/unreadable text at 60%.
+
+**What did NOT work (and why).** Three failed approaches were tried before
+landing on area sampling:
+
+1. **Two-tone with highlight pass**: painting a light `0xe7cfad` at +1,+1
+   under a dark `0x180800` stroke, matching the normal green font's 1:1
+   rendering. At 60% scale the highlight overlapped the stroke and bled past
+   the glyph box, producing dark smears.
+2. **Solid dark fill (`0x180800`)**: copying the transparency check but
+   painting a uniform color instead of the source pixel. Wrong — the normal
+   path copies the original green pixel values, not a solid fill. This produced
+   correct shapes but wrong colors and poor legibility.
+3. **RLE decode**: assuming `main_data` stored compressed runs (the format
+   `draw_compressed` decodes). Wrong — `convert_images()` already decompresses
+   all non-external images into `main_data` at load time. Reading the expanded
+   pixel data as RLE produced garbage.
+
+The key insight was tracing the actual render path: `text_draw` passes
+`color=0` → `image_draw_letter` takes the `DRAW_TYPE_NONE` branch →
+`draw_uncompressed` copies source pixels with a transparency check. The scaled
+version must do the same, just at lower resolution.
+
+**Scale factor and tuning.** `MEDIUM_GREEN_SCALE` in
+[src/graphics/image.c](src/graphics/image.c) controls the draw-time scale;
+`scale_percent` in the eight `DEFINITIONS_*` tables' `FONT_MEDIUM_GREEN` rows
+controls the text metrics. Both must be changed together if a different density
+is wanted. At 60%, a typical 6×11 glyph becomes 3×6 output pixels — extremely
+small, which is why area sampling (bolder strokes) is necessary for legibility.
+If 60% proves too small on hardware, raise both values together and adjust the
+row `line_height` in `bottom_screen.c`.
 
 **Rollout status.** The font is fixed green and untinted, so it only fits
 green, untinted text — not the white/red-tinted message-list rows or the
