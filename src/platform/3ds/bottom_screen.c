@@ -1804,6 +1804,17 @@ int n3ds_bottom_screen_city_active(void)
     return city_visible;
 }
 
+void n3ds_bottom_screen_refresh_city(void)
+{
+    // The bottom screen normally only redraws on touch. City control buttons,
+    // though, mirror game state that top-screen input can change without a
+    // touch (e.g. right-click cancellling a build tool), so the city view
+    // asks for a redraw whenever the game window has been invalidated.
+    if (city_visible) {
+        render_pending = 1;
+    }
+}
+
 int n3ds_bottom_screen_owns_window_id(Uint32 window_id)
 {
     return window && SDL_GetWindowID(window) == window_id;

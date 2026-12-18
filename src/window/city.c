@@ -46,6 +46,13 @@ static void sync_bottom_screen_city(void)
 {
     if (window_is(WINDOW_CITY) || window_is(WINDOW_CITY_MILITARY)) {
         n3ds_bottom_screen_show_city();
+        // draw_background only runs when the window is invalidated, which is
+        // exactly when game state the bottom-screen control buttons reflect
+        // has changed (cancelling a build tool, undo, new messages, a build
+        // becoming unavailable). Ask for a redraw so they stay live; right-
+        // click cancellations on the top screen produce no touch event that
+        // would otherwise trigger it.
+        n3ds_bottom_screen_refresh_city();
     } else {
         n3ds_bottom_screen_hide_city();
     }

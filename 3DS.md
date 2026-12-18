@@ -197,6 +197,20 @@ does not exist" title expire without touch events, so
 `n3ds_bottom_screen_render()` forces repaints while the file dialog captures
 the keyboard or its message timer is active.
 
+**City control buttons need a game-state refresh, not just touch.** The city
+bottom screen's buttons mirror live game state — the cancel/undo button is
+only enabled when a construction is active or an undo is available, build
+categories dim when they have no buildings, the messages badge counts. That
+state also changes from **top-screen** input with no bottom-screen touch: for
+example right-clicking (the B button) to cancel a build tool calls
+`building_construction_cancel()` + `window_request_refresh()`. Because the
+bottom screen normally ignores non-touch events, the grid kept its stale
+enabled/pressed frames. The fix is in the city window's `draw_background`,
+which the engine only calls when the window is invalidated (i.e. when game
+state changed): it now calls `n3ds_bottom_screen_refresh_city()` after
+`show_city()`, so any invalidation repaints the control panel. Top-screen
+input therefore keeps the grid in sync without polling every frame.
+
 ### Porting the city message popup
 
 What the city message popup turned out to be, and the constraints found while

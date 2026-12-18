@@ -28,6 +28,11 @@ void n3ds_bottom_screen_hide_city(void);
 void n3ds_bottom_screen_show_message_list(void);
 int n3ds_bottom_screen_show_file_dialog(int dialog_type);
 int n3ds_bottom_screen_city_active(void);
+// Requests a bottom-screen redraw when the city is showing. The city control
+// buttons reflect live game state (active construction, undo availability,
+// message counts) that can change from top-screen input, e.g. cancelling a
+// build tool with right-click; without this the grid keeps its stale state.
+void n3ds_bottom_screen_refresh_city(void);
 int n3ds_bottom_screen_owns_window_id(Uint32 window_id);
 int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 event_type);
 void n3ds_bottom_screen_render(void);
