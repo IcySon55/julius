@@ -131,7 +131,7 @@ static void button_cancel(int param1, int param2)
 {
     window_go_back();
 #ifdef __3DS__
-    if (data.type == POPUP_DIALOG_QUIT) {
+    if (data.bottom_screen) {
         n3ds_bottom_screen_hide_quit_dialog();
     }
 #endif
@@ -142,7 +142,7 @@ static void confirm(void)
 {
     window_go_back();
 #ifdef __3DS__
-    if (data.type == POPUP_DIALOG_QUIT) {
+    if (data.bottom_screen) {
         n3ds_bottom_screen_hide_quit_dialog();
     }
 #endif
@@ -150,7 +150,7 @@ static void confirm(void)
 }
 
 #ifdef __3DS__
-static void quit_dialog_touch(int accepted)
+static void popup_dialog_touch(int accepted)
 {
     if (accepted) {
         confirm();
@@ -165,9 +165,11 @@ void window_popup_dialog_show(popup_dialog_type type,
 {
     if (init(type, 0, 0, close_func, has_ok_cancel_buttons)) {
 #ifdef __3DS__
-        if (type == POPUP_DIALOG_QUIT) {
+        // All buttoned confirmations render on the bottom screen where the
+        // touch controls live; buttonless ones stay on the top screen.
+        if (has_ok_cancel_buttons) {
             data.bottom_screen = n3ds_bottom_screen_show_quit_dialog(
-                GROUP, type, type + 1, quit_dialog_touch);
+                GROUP, type, GROUP, type + 1, popup_dialog_touch);
         }
 #endif
         window_type window = {
@@ -184,6 +186,10 @@ void window_popup_dialog_show_confirmation(int text_group, int text_id,
         void (*close_func)(int accepted))
 {
     if (init(POPUP_DIALOG_NONE, text_group, text_id, close_func, 1)) {
+#ifdef __3DS__
+        data.bottom_screen = n3ds_bottom_screen_show_quit_dialog(
+            text_group, text_id, PROCEED_GROUP, PROCEED_TEXT, popup_dialog_touch);
+#endif
         window_type window = {
             WINDOW_POPUP_DIALOG,
             draw_background,

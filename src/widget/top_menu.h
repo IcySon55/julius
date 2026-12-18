@@ -14,6 +14,6 @@ int widget_top_menu_get_tooltip_text(tooltip_context *c);
 void widget_top_menu_init(void);
 int widget_top_menu_item_info(
     int menu_id, int visible_index, int *text_group, int *text_number);
-void widget_top_menu_item_activate(int menu_id, int visible_index);
+void widget_top_menu_click(int menu_id, int visible_index);
 
 #endif // WINDOW_TOP_MENU_H

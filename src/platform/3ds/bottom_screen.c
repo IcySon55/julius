@@ -4,11 +4,19 @@
 
 #include "building/construction.h"
 #include "building/menu.h"
+#include "city/constants.h"
 #include "city/finance.h"
 #include "city/message.h"
 #include "city/population.h"
 #include "city/view.h"
+#include "core/dir.h"
+#include "core/encoding.h"
+#include "core/file.h"
 #include "core/image_group.h"
+#include "core/lang.h"
+#include "core/string.h"
+#include "core/time.h"
+#include "game/file.h"
 #include "game/orientation.h"
 #include "game/settings.h"
 #include "game/state.h"
@@ -20,8 +28,10 @@
 #include "graphics/menu.h"
 #include "graphics/panel.h"
 #include "graphics/screen.h"
+#include "graphics/scrollbar.h"
 #include "graphics/text.h"
 #include "graphics/window.h"
+#include "input/keyboard.h"
 #include "input/mouse.h"
 #include "platform/3ds/3ds.h"
 #include "platform/3ds/bottom_screen_backdrop.h"
@@ -31,6 +41,8 @@
 #include "widget/top_menu.h"
 #include "window/build_menu.h"
 #include "window/city.h"
+#include "window/file_dialog.h"
+#include "window/message_dialog.h"
 #include "window/message_list.h"
 #include "window/mission_briefing.h"
 #include "window/overlay_menu.h"
@@ -52,6 +64,12 @@
 #define QUIT_BUTTON_HEIGHT 26
 #define QUIT_BUTTON_Y 171
 
+// Bottom strip of the message list and the city message dialog. Declared here
+// because the shared dialog hit-testing above needs it too.
+#define MSG_BTN_Y 204
+#define MSG_HELP_X 11
+#define MSG_CLOSE_X 283
+
 // In-game bottom-screen layout: minimap on the left, control buttons on the right.
 // The minimap lives in the large diamond slot cut into the backdrop (apex at the
 // top/bottom, full width at the vertical center); its bounding box is this rect.
@@ -63,6 +81,30 @@
 // The engine's keyed transparency sentinel (see graphics/image.c). Backdrop
 // pixels equal to this are cutouts and are left as-is (the black fill below).
 #define BACKDROP_TRANSPARENT 0xf700ff
+
+// Bottom-screen dialogs have narrow title bars: shrink the large title font
+// one step when the title would not fit, so long strings stay readable
+// instead of being ellipsized away.
+static void bottom_title_draw(int group, int id, int y)
+{
+    int x = 16;
+    int width = 288;
+    font_t font = lang_text_get_width(group, id, FONT_LARGE_BLACK) <= width ?
+        FONT_LARGE_BLACK : FONT_NORMAL_BLACK;
+    lang_text_draw_centered(group, id, x, y, width, font);
+}
+
+static void bottom_title_text_draw(const uint8_t *str, int y)
+{
+    int width = 288;
+    int text_w = text_get_width(str, FONT_LARGE_BLACK);
+    font_t font = FONT_LARGE_BLACK;
+    if (text_w > width) {
+        font = FONT_NORMAL_BLACK;
+        text_w = text_get_width(str, font);
+    }
+    text_draw_centered(str, (N3DS_BOTTOM_WIDTH - text_w) / 2, y, width, font, 0);
+}
 
 static const struct {
     int group;
@@ -89,7 +131,21 @@ static int loading_visible;
 static int loading_progress;
 static int dialog_title_group;
 static int dialog_title_id;
-static int dialog_message_id;
+static int dialog_body_group;
+static int dialog_body_id;
+// Text-dialog mode: arbitrary strings instead of language-group ids, drawn
+// with a single OK button (used by the plain message dialog).
+static int dialog_text_mode;
+static const uint8_t *dialog_title_text;
+static const uint8_t *dialog_body_text;
+static const uint8_t *dialog_extra_text;
+// City message dialog mode: drawn like the message list (advisor/help button
+// bottom left, close button bottom right) instead of the quit dialog's
+// centered OK.
+static int dialog_message_mode;
+static int dialog_advisor;
+static int dialog_month;
+static int dialog_year;
 static int render_pending;
 static int focused_button;
 static int pressed_button;
@@ -100,11 +156,113 @@ static int pressed_menubar;
 static int open_menu;           // 0 = closed, else 1..4 (File..Advisors)
 static int menu_focus_item;     // 1-based visible item under the finger
 static int pressed_menu_item;
+static int message_list_visible;
+// Set when the message dialog was opened from the bottom-screen list, so
+// closing the dialog returns to the list (see n3ds_bottom_screen_show_city).
+static int message_list_reopen;
+static int message_list_scroll;      // first visible message index
+static int message_list_drag_start;  // finger y when the scroll drag began
+static int message_list_drag_scroll; // scroll position when the drag began
+static int message_list_drag_moved;
+static int message_list_pressed_row; // row highlighted under the finger
+static int message_list_pressed_button; // 1 = help, 2 = close held under the finger
+static int message_list_down_x;
+static int message_list_down_y;
+// File dialog (load/save/delete saved games), modal like the message list.
+#define FD_NOT_EXIST_TIMEOUT 500
+#define FD_ROWS 8
+#define FD_ROW_H 16
+#define FD_LIST_Y 64
+#define FD_PANEL_X 9
+#define FD_PANEL_W 262
+#define FD_NAME_Y 30
+#define FD_NAME_H 32
+
+static int file_dialog_visible;
+static int fd_opened_from_menu;   // opened over the main menu, not the city
+static int fd_type;                       // file_dialog_type of the open dialog
+static uint8_t fd_typed[FILE_NAME_MAX];   // system-encoding name buffer
+static uint8_t fd_prev_seen[FILE_NAME_MAX];
+static char fd_selected[FILE_NAME_MAX];   // UTF-8 selected filename
+static char fd_last_file[FILE_NAME_MAX];  // last-used filename, persists across opens
+static const dir_listing *fd_list;
+static int fd_scroll;
+static time_millis fd_msg_time;
+static int fd_pressed_row;
+// Press feedback for animation: fd_pressed_button 1 = OK, 2 = Cancel;
+// fd_pressed_arrow -1 = scroll up, +1 = scroll down.
+static int fd_pressed_button;
+static int fd_pressed_arrow;
+static int fd_down_x;
+static int fd_down_y;
+static int fd_drag_start;
+static int fd_drag_scroll;
+static int fd_drag_moved;
+static scrollbar_type fd_scrollbar = {271, FD_LIST_Y, FD_ROWS * FD_ROW_H, 0, FD_ROWS, 0, 0};
 static const uint8_t loading_text[] = "Loading...";
 static const int quit_button_x[] = {60, 220};
 
+// The advisor icon at the bottom-left of the city message dialog. The advisor
+// ids mirror get_advisor_button() in window/message_dialog.c; a message with no
+// advisor falls back to the help icon, as on the desktop.
+static int message_dialog_advisor_image_id(int advisor)
+{
+    switch (advisor) {
+        case MESSAGE_ADVISOR_LABOR:
+            return image_group(GROUP_MESSAGE_ADVISOR_BUTTONS) + 0;
+        case MESSAGE_ADVISOR_TRADE:
+            return image_group(GROUP_MESSAGE_ADVISOR_BUTTONS) + 12;
+        case MESSAGE_ADVISOR_POPULATION:
+            return image_group(GROUP_MESSAGE_ADVISOR_BUTTONS) + 15;
+        case MESSAGE_ADVISOR_IMPERIAL:
+            return image_group(GROUP_MESSAGE_ADVISOR_BUTTONS) + 6;
+        case MESSAGE_ADVISOR_MILITARY:
+            return image_group(GROUP_MESSAGE_ADVISOR_BUTTONS) + 3;
+        case MESSAGE_ADVISOR_HEALTH:
+            return image_group(GROUP_MESSAGE_ADVISOR_BUTTONS) + 18;
+        case MESSAGE_ADVISOR_RELIGION:
+            return image_group(GROUP_MESSAGE_ADVISOR_BUTTONS) + 27;
+        default:
+            return image_group(GROUP_CONTEXT_ICONS);
+    }
+}
+
+// Taps on the bottom strip of the city message dialog, positioned like the
+// message list's: advisor/help at the left, close at the right.
+static int message_dialog_advisor_at(int x, int y)
+{
+    return x >= MSG_HELP_X && x < MSG_HELP_X + 27 && y >= MSG_BTN_Y - 2 &&
+        y < MSG_BTN_Y + 29;
+}
+
+static int message_dialog_close_at(int x, int y)
+{
+    return x >= MSG_CLOSE_X && x < MSG_CLOSE_X + 24 && y >= MSG_BTN_Y - 2 &&
+        y < MSG_BTN_Y + 26;
+}
+
 static int quit_dialog_button_at(int x, int y)
 {
+    if (dialog_message_mode) {
+        // Message-list styling: the advisor button is bottom-left and the
+        // close button bottom-right, so there is no "tap anywhere" dismissal.
+        if (message_dialog_advisor_at(x, y)) {
+            return 1;
+        }
+        if (message_dialog_close_at(x, y)) {
+            return 2;
+        }
+        return 0;
+    }
+    if (dialog_text_mode) {
+        // Single OK button; a tap anywhere else dismisses the dialog too.
+        int bx = (N3DS_BOTTOM_WIDTH - 39) / 2;
+        if (x >= bx && x < bx + 39 && y >= QUIT_BUTTON_Y &&
+            y < QUIT_BUTTON_Y + QUIT_BUTTON_HEIGHT) {
+            return 1;
+        }
+        return 2;
+    }
     for (int i = 0; i < 2; i++) {
         if (x >= quit_button_x[i] && x < quit_button_x[i] + QUIT_BUTTON_WIDTH &&
             y >= QUIT_BUTTON_Y && y < QUIT_BUTTON_Y + QUIT_BUTTON_HEIGHT) {
@@ -285,7 +443,7 @@ static void city_button_clicked(int index)
             break;
         case CITY_ACTION_MESSAGES:
             window_build_menu_hide();
-            window_message_list_show();
+            n3ds_bottom_screen_show_message_list();
             break;
         case CITY_ACTION_GO_TO_PROBLEM: {
             window_build_menu_hide();
@@ -388,12 +546,45 @@ static void draw_loading(void)
 static void draw_quit_dialog(void)
 {
     outer_panel_draw(0, 0, N3DS_BOTTOM_WIDTH / BLOCK_SIZE, N3DS_BOTTOM_HEIGHT / BLOCK_SIZE);
-    lang_text_draw_centered(dialog_title_group, dialog_title_id, 16, 30, 288, FONT_LARGE_BLACK);
-    lang_text_draw_centered(dialog_title_group, dialog_message_id, 32, 78, 256, FONT_NORMAL_BLACK);
+    if (dialog_message_mode) {
+        // City message dialog: message-list styling, with the advisor (or help)
+        // icon bottom-left and the close icon bottom-right instead of the quit
+        // dialog's centered OK button.
+        bottom_title_text_draw(dialog_title_text, 30);
+        lang_text_draw_month_year_max_width(dialog_month, dialog_year, 24, 58,
+            272, FONT_SMALL_PLAIN, COLOR_BLACK);
+        text_draw_multiline(dialog_body_text, 24, 78, 272, FONT_SMALL_PLAIN,
+            COLOR_BLACK);
+        // Pressed buttons show the +2 frame, like image_button's IB_NORMAL.
+        image_draw(message_dialog_advisor_image_id(dialog_advisor) +
+            (pressed_button == 1 ? 2 : 0), MSG_HELP_X, MSG_BTN_Y);
+        image_draw(image_group(GROUP_CONTEXT_ICONS) + 4 +
+            (pressed_button == 2 ? 2 : 0), MSG_CLOSE_X, MSG_BTN_Y);
+        return;
+    }
+    if (dialog_text_mode) {
+        // Plain message dialog: string title, wrapped body, optional extra
+        // line, and a single OK button centered at the bottom.
+        bottom_title_text_draw(dialog_title_text, 30);
+        text_draw_multiline(dialog_body_text, 24, 78, 272, FONT_SMALL_PLAIN,
+            COLOR_BLACK);
+        if (dialog_extra_text) {
+            text_draw_centered(dialog_extra_text, 32, 150, 256, FONT_SMALL_PLAIN,
+                COLOR_BLACK);
+        }
+        image_draw(image_group(GROUP_OK_CANCEL_SCROLL_BUTTONS) +
+            (pressed_button == 1 ? 2 : 0),
+            (N3DS_BOTTOM_WIDTH - 39) / 2, QUIT_BUTTON_Y);
+        return;
+    }
+    bottom_title_draw(dialog_title_group, dialog_title_id, 30);
+    lang_text_draw_centered_colored(dialog_body_group, dialog_body_id, 32, 78, 256,
+        FONT_SMALL_PLAIN, COLOR_BLACK);
 
     const int button_icon[] = {0, 4};
     for (int i = 0; i < 2; i++) {
-        image_draw(image_group(GROUP_OK_CANCEL_SCROLL_BUTTONS) + button_icon[i],
+        image_draw(image_group(GROUP_OK_CANCEL_SCROLL_BUTTONS) +
+            button_icon[i] + (pressed_button == i + 1 ? 2 : 0),
             quit_button_x[i], QUIT_BUTTON_Y);
     }
 }
@@ -666,6 +857,474 @@ static void draw_dropdown(int menu_id)
     graphics_reset_clip_rectangle();
 }
 
+// ---- Bottom-screen message list ------------------------------------------
+// The messages button's list, compacting the desktop message window:
+// title, Date/Subject headers, a sunken list panel, up/down scroll arrows,
+// a help button, the help blurb, and a close button. Tap a row to open the
+// message (the message dialog itself still renders on the top screen);
+// drag scrolls. Mirrors the desktop window's data via the city/message API.
+
+#define MSG_LIST_TOP (MSG_PANEL_Y + 2)
+#define MSG_ROW_H 18
+#define MSG_LIST_ROWS 8
+// Panel starts one pixel in from the frame (x=9) and its right edge meets
+// the scrollbar at x=271; 262px is not a whole tile count, so the panel is
+// drawn one tile wide and clipped.
+#define MSG_PANEL_X 9
+#define MSG_PANEL_Y 36
+#define MSG_PANEL_W 262
+#define MSG_PANEL_RIGHT (MSG_PANEL_X + MSG_PANEL_W)
+#define MSG_DATE_X 48
+#define MSG_TITLE_X 112
+#define MSG_SCROLL_X 271
+
+// The engine's own scrollbar widget (up/down arrows + percentage-placed
+// dot), exactly like the desktop message window's.
+static scrollbar_type message_scrollbar = {
+    MSG_SCROLL_X, MSG_PANEL_Y, 10 * BLOCK_SIZE, 0, MSG_LIST_ROWS, 0, 0
+};
+
+static int message_list_max_scroll(void)
+{
+    int max = city_message_count() - MSG_LIST_ROWS;
+    return max > 0 ? max : 0;
+}
+
+static void message_list_sync_scrollbar(void)
+{
+    scrollbar_update_total_elements(&message_scrollbar, city_message_count());
+    message_scrollbar.scroll_position = message_list_scroll;
+}
+
+static void clamp_message_list_scroll(void)
+{
+    int max = message_list_max_scroll();
+    if (message_list_scroll < 0) {
+        message_list_scroll = 0;
+    }
+    if (message_list_scroll > max) {
+        message_list_scroll = max;
+    }
+    city_message_set_scroll_position(message_list_scroll);
+}
+
+static int message_list_row_at(int x, int y)
+{
+    if (x < MSG_PANEL_X || x >= MSG_PANEL_RIGHT || y < MSG_LIST_TOP) {
+        return -1;
+    }
+    int row = (y - MSG_LIST_TOP) / MSG_ROW_H;
+    return row < MSG_LIST_ROWS ? row : -1;
+}
+
+// The advisor button of the message dialog. Mirrors button_advisor() in
+// window/message_dialog.c: show the advisor, or fall back to the city view.
+static void dialog_advisor_clicked(void)
+{
+    advisor_type advisor = ADVISOR_CHIEF;
+    switch (dialog_advisor) {
+        case MESSAGE_ADVISOR_LABOR:
+            advisor = ADVISOR_LABOR;
+            break;
+        case MESSAGE_ADVISOR_TRADE:
+            advisor = ADVISOR_TRADE;
+            break;
+        case MESSAGE_ADVISOR_POPULATION:
+            advisor = ADVISOR_POPULATION;
+            break;
+        case MESSAGE_ADVISOR_IMPERIAL:
+            advisor = ADVISOR_IMPERIAL;
+            break;
+        case MESSAGE_ADVISOR_MILITARY:
+            advisor = ADVISOR_MILITARY;
+            break;
+        case MESSAGE_ADVISOR_HEALTH:
+            advisor = ADVISOR_HEALTH;
+            break;
+        case MESSAGE_ADVISOR_RELIGION:
+            advisor = ADVISOR_RELIGION;
+            break;
+        default:
+            // No advisor for this message; the desktop shows a help dialog
+            // here. Skip it: it reuses WINDOW_MESSAGE_DIALOG, so it would
+            // need this dialog dismissed first.
+            return;
+    }
+    // Visiting the advisor ends the message-list session. Fully dismiss the
+    // dialog first (clearing the bottom-screen state and popping its window),
+    // exactly like button_close, before handing over to the advisor:
+    // otherwise dialog_visible keeps the stale dialog painted over the city
+    // after the advisor closes, and stray taps hit its callback.
+    n3ds_bottom_screen_hide_quit_dialog();
+    window_go_back();
+    message_list_reopen = 0;
+    if (!window_advisors_show_advisor(advisor)) {
+        window_city_show();
+    }
+}
+
+// -1 = scroll up, +1 = scroll down, 0 = not on the scrollbar's buttons.
+static int message_list_arrow_at(int x, int y)
+{
+    if (x < message_scrollbar.x || x >= message_scrollbar.x + 39) {
+        return 0;
+    }
+    if (y >= message_scrollbar.y && y < message_scrollbar.y + 26) {
+        return -1;
+    }
+    if (y >= message_scrollbar.y + message_scrollbar.height - 26 &&
+        y < message_scrollbar.y + message_scrollbar.height) {
+        return 1;
+    }
+    return 0;
+}
+
+static int message_list_help_at(int x, int y)
+{
+    return x >= MSG_HELP_X && x < MSG_HELP_X + 27 && y >= MSG_BTN_Y - 2 &&
+        y < MSG_BTN_Y + 29;
+}
+
+static int message_list_close_at(int x, int y)
+{
+    return x >= MSG_CLOSE_X && x < MSG_CLOSE_X + 24 && y >= MSG_BTN_Y - 2 &&
+        y < MSG_BTN_Y + 26;
+}
+
+static void message_list_open_row(int row)
+{
+    int id = city_message_set_current(message_list_scroll + row);
+    if (id < city_message_count()) {
+        const city_message *msg = city_message_get(id);
+        city_message_mark_read(id);
+        message_list_visible = 0;
+        message_list_reopen = 1;
+        render_pending = 1;
+        window_message_dialog_show_city_message(
+            city_message_get_text_id(msg->message_type),
+            msg->year, msg->month, msg->param1, msg->param2,
+            city_message_get_advisor(msg->message_type), 0);
+    }
+}
+
+// Sunken panel of arbitrary pixel width, assembled from tiles because panel
+// widths that are not multiples of 16 would slice the bevel gradients. The
+// body is drawn with inner_panel_draw, its end bevel is covered with flat
+// interior tiles, and the right-edge band is placed so the highlight
+// completes exactly at x + w. Band ids wrap every 35 to mirror
+// inner_panel_draw's image_y cycling.
+static void draw_sunken_panel(int x, int y, int w, int h_blocks)
+{
+    int base = image_group(GROUP_SUNKEN_TEXTBOX_BACKGROUND);
+    int body_cols = (w - BLOCK_SIZE) / BLOCK_SIZE;
+    inner_panel_draw(x, y, body_cols, h_blocks);
+    for (int yy = 0; yy < h_blocks; yy++) {
+        int id;
+        if (yy == 0) {
+            id = base + 1;
+        } else if (yy == h_blocks - 1) {
+            id = base + 43;
+        } else {
+            id = base + 8 + (7 * (yy - 1)) % 35;
+        }
+        image_draw(id, x + (body_cols - 1) * BLOCK_SIZE, y + yy * BLOCK_SIZE);
+        image_draw(id, x + body_cols * BLOCK_SIZE, y + yy * BLOCK_SIZE);
+    }
+    for (int yy = 0; yy < h_blocks; yy++) {
+        int id;
+        if (yy == 0) {
+            id = base + 6;
+        } else if (yy == h_blocks - 1) {
+            id = base + 48;
+        } else {
+            id = base + 13 + (7 * (yy - 1)) % 35;
+        }
+        image_draw(id, x + w - BLOCK_SIZE, y + yy * BLOCK_SIZE);
+    }
+}
+
+static void draw_message_panel(void)
+{
+    draw_sunken_panel(MSG_PANEL_X, MSG_PANEL_Y, MSG_PANEL_W, 10);
+}
+
+static void draw_message_list(void)
+{
+    outer_panel_draw(0, 0, N3DS_BOTTOM_WIDTH / BLOCK_SIZE,
+        N3DS_BOTTOM_HEIGHT / BLOCK_SIZE);
+    bottom_title_draw(63, 0, 16);
+
+    int count = city_message_count();
+    if (count == 0) {
+        lang_text_draw_multiline(63, 1, 24, 100, 272, FONT_NORMAL_GREEN);
+        return;
+    }
+
+    // Sunken list panel, like the desktop window.
+    draw_message_panel();
+
+    graphics_set_clip_rectangle(MSG_PANEL_X, MSG_LIST_TOP,
+        MSG_PANEL_RIGHT - MSG_PANEL_X, MSG_LIST_ROWS * MSG_ROW_H);
+    for (int row = 0; row < MSG_LIST_ROWS; row++) {
+        int index = message_list_scroll + row;
+        if (index >= count) {
+            break;
+        }
+        const city_message *msg = city_message_get(index);
+        const lang_message *lang_msg =
+            lang_get_message(city_message_get_text_id(msg->message_type));
+        int y = MSG_LIST_TOP + row * MSG_ROW_H;
+        int image_offset = lang_msg->message_type == MESSAGE_TYPE_DISASTER ? 2 : 0;
+        image_draw(image_group(GROUP_ARROW_MESSAGE_PROBLEMS) +
+            (msg->is_read ? 15 : 14) + image_offset, MSG_PANEL_X + 4, y + 1);
+        // The small font has no white/red variants; tint explicitly.
+        color_t font_color = row == message_list_pressed_row ? COLOR_FONT_RED
+                                                             : COLOR_WHITE;
+        lang_text_draw_month_year_max_width(msg->month, msg->year, MSG_DATE_X,
+            y + 3, MSG_TITLE_X - MSG_DATE_X - 4, FONT_SMALL_PLAIN, font_color);
+        text_draw(lang_msg->title.text, MSG_TITLE_X, y + 3, FONT_SMALL_PLAIN,
+            font_color);
+    }
+    graphics_reset_clip_rectangle();
+
+    // Scrollbar drawn by the engine's widget (arrows + dot).
+    message_list_sync_scrollbar();
+    scrollbar_draw(&message_scrollbar);
+
+    // Bottom strip: help button, blurb, close button; buttons 11px from the
+    // screen edges as in the mockup. Pressed buttons show the +2 frame, like
+    // image_button's IB_NORMAL.
+    image_draw(image_group(GROUP_CONTEXT_ICONS) +
+        (message_list_pressed_button == 1 ? 2 : 0), MSG_HELP_X, MSG_BTN_Y);
+    text_draw_multiline(lang_get_string(63, 4), MSG_HELP_X + 29, MSG_BTN_Y + 2,
+        240, FONT_SMALL_PLAIN, COLOR_BLACK);
+    image_draw(image_group(GROUP_CONTEXT_ICONS) + 4 +
+        (message_list_pressed_button == 2 ? 2 : 0), MSG_CLOSE_X, MSG_BTN_Y);
+}
+
+// ---- Bottom-screen file dialog (load/save/delete saved games) ------------
+// Modal panel following the message-list template. Name editing reuses the
+// engine keyboard capture (the N3DS driver's native text input); file
+// operations mirror window/file_dialog.c for the saved-game type only.
+
+static int fd_max_scroll(void)
+{
+    int max = fd_list->num_files - FD_ROWS;
+    return max > 0 ? max : 0;
+}
+
+static void fd_clamp_scroll(void)
+{
+    int max = fd_max_scroll();
+    if (fd_scroll < 0) {
+        fd_scroll = 0;
+    }
+    if (fd_scroll > max) {
+        fd_scroll = max;
+    }
+}
+
+static int fd_row_at(int x, int y)
+{
+    if (x < FD_PANEL_X || x >= FD_PANEL_X + FD_PANEL_W || y < FD_LIST_Y) {
+        return -1;
+    }
+    int row = (y - FD_LIST_Y) / FD_ROW_H;
+    return row < FD_ROWS ? row : -1;
+}
+
+// -1 = up arrow, +1 = down arrow, 0 = not on the scrollbar's buttons.
+static int fd_arrow_at(int x, int y)
+{
+    if (x < fd_scrollbar.x || x >= fd_scrollbar.x + 39) {
+        return 0;
+    }
+    if (y >= fd_scrollbar.y && y < fd_scrollbar.y + 26) {
+        return -1;
+    }
+    if (y >= fd_scrollbar.y + fd_scrollbar.height - 26 &&
+        y < fd_scrollbar.y + fd_scrollbar.height) {
+        return 1;
+    }
+    return 0;
+}
+
+// OK/Cancel buttons: the pair's right edge aligns with the list panel's
+// right edge (FD_PANEL_X + FD_PANEL_W = 271), keeping the desktop's 9px gap.
+#define FD_BTN_Y 196
+#define FD_BTN_W 39
+#define FD_BTN_CANCEL_X (FD_PANEL_X + FD_PANEL_W - FD_BTN_W)
+#define FD_BTN_OK_X (FD_BTN_CANCEL_X - 9 - FD_BTN_W)
+
+static int fd_ok_at(int x, int y)
+{
+    return x >= FD_BTN_OK_X && x < FD_BTN_OK_X + FD_BTN_W &&
+        y >= FD_BTN_Y && y < FD_BTN_Y + 26;
+}
+
+static int fd_cancel_at(int x, int y)
+{
+    return x >= FD_BTN_CANCEL_X && x < FD_BTN_CANCEL_X + FD_BTN_W &&
+        y >= FD_BTN_Y && y < FD_BTN_Y + 26;
+}
+
+static int fd_name_at(int x, int y)
+{
+    return x >= FD_PANEL_X && x < FD_PANEL_X + FD_PANEL_W &&
+        y >= FD_NAME_Y && y < FD_NAME_Y + FD_NAME_H;
+}
+
+static void fd_close(void)
+{
+    keyboard_stop_capture();
+    file_dialog_visible = 0;
+    render_pending = 1;
+}
+
+// Mirrors window/file_dialog.c's get_chosen_filename().
+static const char *fd_chosen_filename(void)
+{
+    uint8_t selected_name[FILE_NAME_MAX];
+    encoding_from_utf8(fd_selected, selected_name, FILE_NAME_MAX);
+    file_remove_extension(selected_name);
+    if (string_equals(selected_name, fd_typed)) {
+        return fd_selected;
+    }
+    static char typed_file[FILE_NAME_MAX];
+    encoding_to_utf8(fd_typed, typed_file, FILE_NAME_MAX,
+        encoding_system_uses_decomposed());
+    file_append_extension(typed_file, "sav");
+    return typed_file;
+}
+
+static void fd_select_row(int row)
+{
+    if (row >= fd_list->num_files) {
+        return;
+    }
+    strncpy(fd_selected, fd_list->files[fd_scroll + row], FILE_NAME_MAX - 1);
+    encoding_from_utf8(fd_selected, fd_typed, FILE_NAME_MAX);
+    file_remove_extension(fd_typed);
+    string_copy(fd_typed, fd_prev_seen, FILE_NAME_MAX);
+    keyboard_refresh();
+    fd_msg_time = 0;
+}
+
+static void fd_ok(void)
+{
+    const char *filename = fd_chosen_filename();
+    if (fd_type != FILE_DIALOG_SAVE &&
+        !file_exists(filename, NOT_LOCALIZED)) {
+        fd_msg_time = time_get_millis();
+        return;
+    }
+    if (fd_type == FILE_DIALOG_LOAD) {
+        if (game_file_load_saved_game(filename)) {
+            // Record the save before switching windows: leaving the city
+            // calls n3ds_bottom_screen_hide_city, which closes the dialog.
+            strncpy(fd_last_file, filename, FILE_NAME_MAX - 1);
+            fd_close();
+            if (window_is(WINDOW_CITY)) {
+                // The city window is already current; just redraw everything.
+                window_invalidate();
+            } else {
+                // Loaded from the main menu; go straight into the city.
+                window_city_show();
+            }
+        } else {
+            fd_msg_time = time_get_millis();
+        }
+    } else if (fd_type == FILE_DIALOG_SAVE) {
+        game_file_write_saved_game(filename);
+        strncpy(fd_last_file, filename, FILE_NAME_MAX - 1);
+        fd_close();
+        window_invalidate();
+    } else {
+        if (game_file_delete_saved_game(filename)) {
+            fd_list = dir_find_files_with_extension("sav");
+            if (fd_scroll + FD_ROWS >= fd_list->num_files) {
+                fd_scroll--;
+            }
+            if (fd_scroll < 0) {
+                fd_scroll = 0;
+            }
+        }
+    }
+    fd_msg_time = 0;
+}
+
+static void draw_file_dialog(void)
+{
+    outer_panel_draw(0, 0, N3DS_BOTTOM_WIDTH / BLOCK_SIZE,
+        N3DS_BOTTOM_HEIGHT / BLOCK_SIZE);
+
+    int title_id;
+    if (fd_msg_time != 0 &&
+        time_get_millis() - fd_msg_time < FD_NOT_EXIST_TIMEOUT) {
+        title_id = 2;
+    } else if (fd_type == FILE_DIALOG_DELETE) {
+        title_id = 6;
+    } else {
+        title_id = fd_type;
+    }
+    // Same title look as the message-list template: the smaller font, which
+    // leaves room between the frame and the name field (a large-font title
+    // collides with it).
+    lang_text_draw_centered(43, title_id, 16, 16, 288, FONT_NORMAL_BLACK);
+
+    // Name field: two blocks tall like the desktop input_box, so the
+    // sunken panel gets its full top and bottom bevel gradients.
+    draw_sunken_panel(FD_PANEL_X, FD_NAME_Y, FD_PANEL_W, 2);
+    text_draw_ellipsized(fd_typed, FD_PANEL_X + 6, FD_NAME_Y + 11,
+        FD_PANEL_W - 12, FONT_NORMAL_WHITE, 0);
+
+    // File list in a sunken panel, like the message list.
+    draw_sunken_panel(FD_PANEL_X, FD_LIST_Y, FD_PANEL_W, FD_ROWS);
+    uint8_t file[FILE_NAME_MAX];
+    graphics_set_clip_rectangle(FD_PANEL_X + 2, FD_LIST_Y,
+        FD_PANEL_W - 4, FD_ROWS * FD_ROW_H);
+    for (int row = 0; row < FD_ROWS; row++) {
+        int index = fd_scroll + row;
+        if (index >= fd_list->num_files) {
+            break;
+        }
+        encoding_from_utf8(fd_list->files[index], file, FILE_NAME_MAX);
+        file_remove_extension(file);
+        // Same fonts as the desktop dialog: green image font for rows,
+        // white for the touched (focused) row.
+        font_t font = row == fd_pressed_row ? FONT_NORMAL_WHITE
+                                            : FONT_NORMAL_GREEN;
+        text_ellipsize(file, font, FD_PANEL_W - 24);
+        text_draw(file, FD_PANEL_X + 6, FD_LIST_Y + 3 + row * FD_ROW_H,
+            font, 0);
+    }
+    graphics_reset_clip_rectangle();
+
+    scrollbar_update_total_elements(&fd_scrollbar, fd_list->num_files);
+    fd_scrollbar.scroll_position = fd_scroll;
+    scrollbar_draw(&fd_scrollbar);
+
+    // OK (check) and Cancel (X) at the bottom, pair right-aligned with the
+    // list panel, plus the desktop's "Proceed?" hint to their left. Held
+    // buttons show the +2 pressed frame, like image_button's IB_NORMAL.
+    int ok_cancel_base = image_group(GROUP_OK_CANCEL_SCROLL_BUTTONS);
+    image_draw(ok_cancel_base + (fd_pressed_button == 1 ? 2 : 0),
+        FD_BTN_OK_X, FD_BTN_Y);
+    image_draw(ok_cancel_base + 4 + (fd_pressed_button == 2 ? 2 : 0),
+        FD_BTN_CANCEL_X, FD_BTN_Y);
+    if (fd_pressed_arrow != 0) {
+        // Pressed scroll arrow: overlay the +2 frame on the scrollbar widget's
+        // arrow (ib id 8 = up, 12 = down).
+        int arrow_y = fd_pressed_arrow < 0 ? fd_scrollbar.y
+                                           : fd_scrollbar.y + fd_scrollbar.height - 26;
+        image_draw(ok_cancel_base + (fd_pressed_arrow < 0 ? 10 : 14),
+            fd_scrollbar.x, arrow_y);
+    }
+    int proceed_w = lang_text_get_width(43, 5, FONT_NORMAL_BLACK);
+    lang_text_draw(43, 5, FD_BTN_OK_X - 10 - proceed_w, FD_BTN_Y + 6,
+        FONT_NORMAL_BLACK);
+}
+
 static void draw_city_content(void)
 {
     // The minimap widget draws 1:1 into this region of the (temporarily reused)
@@ -704,16 +1363,18 @@ static void draw_city_content(void)
         image_draw(image_id, city_buttons[i].x, city_buttons[i].y);
         graphics_reset_clip_rectangle();
 
-        // Message count badge over the messages button, like the sidebar.
+        // Message count badge over the messages button, like the mockup:
+        // centered in the button in the lower-right area, white with a
+        // black emboss pass offset down-right (inverse of the sidebar).
         if (city_buttons[i].action == CITY_ACTION_MESSAGES) {
             int messages = city_message_count();
             if (messages > 0) {
-                text_draw_number_centered_colored(messages, city_buttons[i].x,
-                    city_buttons[i].y + city_buttons[i].height - 11,
-                    city_buttons[i].width, FONT_SMALL_PLAIN, COLOR_BLACK);
-                text_draw_number_centered_colored(messages, city_buttons[i].x - 1,
-                    city_buttons[i].y + city_buttons[i].height - 12,
-                    city_buttons[i].width, FONT_SMALL_PLAIN, COLOR_WHITE);
+                int bx = city_buttons[i].x + 10;
+                int by = city_buttons[i].y + city_buttons[i].height - 16;
+                text_draw_number_centered_colored(messages, bx + 1, by + 1, 32,
+                    FONT_SMALL_PLAIN, COLOR_BLACK);
+                text_draw_number_centered_colored(messages, bx, by, 32,
+                    FONT_SMALL_PLAIN, COLOR_WHITE);
             }
         }
     }
@@ -721,6 +1382,9 @@ static void draw_city_content(void)
     // The open dropdown draws last so it covers the backdrop's buttons.
     if (open_menu) {
         draw_dropdown(open_menu);
+    }
+    if (message_list_visible) {
+        draw_message_list();
     }
 
     // (The speed readout moved to the date/speed panel in a later phase.)
@@ -751,6 +1415,8 @@ static void draw_content(void)
     }
     if (dialog_visible) {
         draw_quit_dialog();
+    } else if (file_dialog_visible) {
+        draw_file_dialog();
     } else if (city_visible) {
         draw_city_content();
     } else if (menu_visible) {
@@ -793,13 +1459,14 @@ void n3ds_bottom_screen_show_main_menu(n3ds_bottom_screen_menu_callback callback
     dialog_visible = 0;
     city_visible = 0;
     loading_visible = 0;
+    message_list_reopen = 0;
     focused_button = 0;
     pressed_button = 0;
     render_pending = 1;
 }
 
 int n3ds_bottom_screen_show_quit_dialog(
-    int title_group, int title_id, int message_id, n3ds_bottom_screen_dialog_callback callback)
+    int title_group, int title_id, int body_group, int body_id, n3ds_bottom_screen_dialog_callback callback)
 {
     if (!create_resources()) {
         dialog_visible = 0;
@@ -809,12 +1476,132 @@ int n3ds_bottom_screen_show_quit_dialog(
     menu_visible = 0;
     menu_callback = NULL;
     dialog_visible = 1;
+    dialog_text_mode = 0;
+    dialog_message_mode = 0;
+    dialog_advisor = 0;
     dialog_callback = callback;
     dialog_title_group = title_group;
     dialog_title_id = title_id;
-    dialog_message_id = message_id;
+    dialog_body_group = body_group;
+    dialog_body_id = body_id;
     city_visible = 0;
     loading_visible = 0;
+    focused_button = 0;
+    pressed_button = 0;
+    render_pending = 1;
+    return 1;
+}
+
+// Generic dialog with string content and a single OK button; the main menu
+// (and anything else) may stay underneath, so its state is preserved.
+int n3ds_bottom_screen_show_text_dialog(const uint8_t *title, const uint8_t *body,
+    const uint8_t *extra, n3ds_bottom_screen_dialog_callback callback)
+{
+    if (!create_resources()) {
+        dialog_visible = 0;
+        dialog_callback = NULL;
+        return 0;
+    }
+    dialog_visible = 1;
+    dialog_text_mode = 1;
+    dialog_message_mode = 0;
+    dialog_advisor = 0;
+    dialog_title_text = title;
+    dialog_body_text = body;
+    dialog_extra_text = extra;
+    dialog_callback = callback;
+    focused_button = 0;
+    pressed_button = 0;
+    render_pending = 1;
+    return 1;
+}
+
+// City message bodies are rich text; the bottom screen draws them with the
+// plain text renderer, so the markup codes would show up as literal text.
+// "@G<id>" introduces an inline picture, "@P" a paragraph break, "@L" a plain
+// line break, and "@<id>" starts a link to another message. Drop the codes and
+// keep the words, turning both break codes into a newline so the text still
+// reads. The picture and link text are simply lost.
+#define MESSAGE_TEXT_BUFFER 1024
+static uint8_t message_text_buffer[MESSAGE_TEXT_BUFFER];
+
+static void strip_message_markup(const uint8_t *text)
+{
+    int out = 0;
+    while (text && *text && out < MESSAGE_TEXT_BUFFER - 2) {
+        if (*text != '@') {
+            message_text_buffer[out++] = *text++;
+            continue;
+        }
+        // skip the code itself: '@' plus its payload
+        text++;
+        if (*text >= '0' && *text <= '9') {
+            while (*text >= '0' && *text <= '9') {
+                text++;
+            }
+            continue;
+        }
+        if (*text == 'G') {
+            // inline picture: skip the image id
+            text++;
+            while (*text >= '0' && *text <= '9') {
+                text++;
+            }
+            continue;
+        }
+        if (*text == 'P') {
+            text++;
+            if (out && message_text_buffer[out - 1] != '\n') {
+                message_text_buffer[out++] = '\n';
+            }
+            continue;
+        }
+        if (*text == 'L') {
+            // plain line break
+            text++;
+            if (out && message_text_buffer[out - 1] != '\n') {
+                message_text_buffer[out++] = '\n';
+            }
+            continue;
+        }
+        // Unknown or malformed code: drop the '@' and rescan what follows.
+        continue;
+    }
+    message_text_buffer[out] = 0;
+}
+
+// Bottom-screen version of the city message popup, reusing the text-dialog
+// chrome: title, body and a single OK button. Returns 0 when the bottom screen
+// is unavailable so the caller can fall back to the desktop dialog.
+// Bottom-screen city message dialog. Follows the message-list template for
+// placement: the advisor (or help) icon bottom-left and the close icon
+// bottom-right on the same row as the list's buttons, with the date above the
+// body like the desktop dialog. Returns 0 when the bottom screen is
+// unavailable so the caller can fall back to the desktop dialog.
+int n3ds_bottom_screen_show_message_dialog(int month, int year,
+    const uint8_t *title, const uint8_t *body, int advisor,
+    n3ds_bottom_screen_dialog_callback callback)
+{
+    if (!create_resources()) {
+        dialog_visible = 0;
+        dialog_callback = NULL;
+        return 0;
+    }
+    strip_message_markup(body);
+    menu_visible = 0;
+    menu_callback = NULL;
+    city_visible = 0;
+    loading_visible = 0;
+    dialog_visible = 1;
+    dialog_text_mode = 1;
+    dialog_message_mode = 1;
+    dialog_title_text = title;
+    dialog_body_text = message_text_buffer;
+    dialog_extra_text = 0;
+    dialog_month = month;
+    dialog_year = year;
+    dialog_advisor = advisor;
+    dialog_callback = callback;
     focused_button = 0;
     pressed_button = 0;
     render_pending = 1;
@@ -826,6 +1613,10 @@ void n3ds_bottom_screen_hide_quit_dialog(void)
     if (dialog_visible) {
         dialog_visible = 0;
         dialog_callback = NULL;
+        dialog_message_mode = 0;
+        dialog_advisor = 0;
+        dialog_month = 0;
+        dialog_year = 0;
         focused_button = 0;
         pressed_button = 0;
         render_pending = texture != NULL;
@@ -912,6 +1703,23 @@ void n3ds_bottom_screen_show_city(void)
 {
     if (!city_visible) {
         city_visible = 1;
+        // The city takes over the bottom screen from the main menu (e.g.
+        // after loading a save from the menu's file dialog). Clear any stale
+        // menu state: the touch dispatcher prefers menu_callback over city
+        // buttons, so a leftover callback would swallow or misroute the
+        // first city taps.
+        menu_visible = 0;
+        menu_callback = NULL;
+        focused_button = 0;
+        pressed_button = 0;
+        // A message dialog opened from the bottom-screen message list returns
+        // to that list when it closes, like the desktop window stack does.
+        if (message_list_reopen) {
+            message_list_reopen = 0;
+            message_list_visible = 1;
+            message_list_pressed_row = -1;
+            clamp_message_list_scroll();
+        }
         // Refresh top-menu item text (e.g. the autosave toggle label).
         widget_top_menu_init();
         render_pending = 1;
@@ -925,8 +1733,66 @@ void n3ds_bottom_screen_hide_city(void)
         open_menu = 0;
         menu_focus_item = 0;
         pressed_menu_item = 0;
+        message_list_visible = 0;
+        if (file_dialog_visible) {
+            keyboard_stop_capture();
+        }
+        file_dialog_visible = 0;
         render_pending = texture != NULL;
     }
+}
+
+// Opens the bottom-screen message list (the HUD messages button's target).
+void n3ds_bottom_screen_show_message_list(void)
+{
+    city_message_sort_and_compact();
+    message_list_scroll = city_message_scroll_position();
+    clamp_message_list_scroll();
+    message_list_visible = 1;
+    message_list_pressed_row = -1;
+    message_list_pressed_button = 0;
+    render_pending = 1;
+}
+
+// Opens the bottom-screen file dialog for saved games. Returns 0 when the
+// bottom screen is unavailable so the caller can fall back to the desktop
+// window. Mirrors window/file_dialog.c's init() for FILE_TYPE_SAVED_GAME.
+int n3ds_bottom_screen_show_file_dialog(int dialog_type)
+{
+    if (!create_resources()) {
+        return 0;
+    }
+    fd_opened_from_menu = 0;
+    keyboard_stop_capture();
+    fd_type = dialog_type;
+    fd_list = dir_find_files_with_extension("sav");
+    fd_scroll = 0;
+    fd_pressed_row = -1;
+    fd_pressed_button = 0;
+    fd_msg_time = 0;
+    fd_selected[0] = 0;
+
+    if (strlen(fd_last_file) > 0) {
+        encoding_from_utf8(fd_last_file, fd_typed, FILE_NAME_MAX);
+        file_remove_extension(fd_typed);
+    } else if (dialog_type == FILE_DIALOG_SAVE) {
+        // Suggest the default filename, like the desktop dialog.
+        string_copy(lang_get_string(9, 6), fd_typed, FILE_NAME_MAX);
+    } else {
+        fd_typed[0] = 0;
+    }
+    string_copy(fd_typed, fd_prev_seen, FILE_NAME_MAX);
+
+    // When opened from the main menu there is no city backdrop; the dialog
+    // draws over the menu. Keep menu_visible set so the top screen does not
+    // fall back to the desktop main-menu rendering, and remember the origin
+    // so cancelling can return to the menu buttons.
+    if (menu_visible && !city_visible) {
+        fd_opened_from_menu = 1;
+    }
+    file_dialog_visible = 1;
+    render_pending = 1;
+    return 1;
 }
 
 int n3ds_bottom_screen_city_active(void)
@@ -967,7 +1833,7 @@ static void close_open_menu(int visible_item)
     render_pending = 1;
     if (visible_item >= 0) {
         sound_effect_play(SOUND_EFFECT_ICON);
-        widget_top_menu_item_activate(menu, visible_item);
+        widget_top_menu_click(menu, visible_item);
     }
 }
 
@@ -979,7 +1845,8 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
         if (event->touchId != 1) {
             return 0;
         }
-    } else if ((!menu_visible && !dialog_visible) || !event) {
+    } else if ((!menu_visible && !dialog_visible && !file_dialog_visible) ||
+        !event) {
         return 0;
     }
 
@@ -987,6 +1854,152 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
     int y = (int) (event->y * N3DS_BOTTOM_HEIGHT);
     int button = 0;
     int in_bounds = x >= 0 && x < N3DS_BOTTOM_WIDTH && y >= 0 && y < N3DS_BOTTOM_HEIGHT;
+
+    if (file_dialog_visible) {
+        // Modal file dialog: drag the list to scroll, tap rows to select,
+        // the name field to type, OK/Cancel to act.
+        if (event_type == SDL_FINGERDOWN) {
+            fd_down_x = x;
+            fd_down_y = y;
+            fd_drag_start = y;
+            fd_drag_scroll = fd_scroll;
+            fd_drag_moved = 0;
+            fd_pressed_row = fd_row_at(x, y);
+            int direction = fd_arrow_at(x, y);
+            if (direction != 0) {
+                fd_scroll += direction;
+                fd_clamp_scroll();
+                fd_pressed_row = -1;
+                fd_pressed_arrow = direction;
+                fd_msg_time = 0;
+            } else if (fd_ok_at(x, y)) {
+                fd_pressed_button = 1;
+            } else if (fd_cancel_at(x, y)) {
+                fd_pressed_button = 2;
+            }
+            render_pending = 1;
+            return 1;
+        }
+        if (event_type == SDL_FINGERMOTION) {
+            if ((fd_drag_start - y < 0 ? y - fd_drag_start : fd_drag_start - y) > 6) {
+                fd_drag_moved = 1;
+            }
+            if (fd_drag_moved) {
+                int shift = (2 * (fd_drag_start - y) + FD_ROW_H) / (2 * FD_ROW_H);
+                fd_scroll = fd_drag_scroll + shift;
+                fd_clamp_scroll();
+                fd_pressed_row = -1;
+                fd_pressed_button = 0;
+                fd_pressed_arrow = 0;
+                fd_msg_time = 0;
+                render_pending = 1;
+            }
+            return 1;
+        }
+        if (event_type == SDL_FINGERUP) {
+            if (!fd_drag_moved) {
+                if (fd_cancel_at(fd_down_x, fd_down_y)) {
+                    sound_effect_play(SOUND_EFFECT_ICON);
+                    fd_close();
+                    if (!city_visible && fd_opened_from_menu) {
+                        // Opened from the main menu: return to its buttons.
+                        menu_visible = 1;
+                    }
+                } else if (fd_ok_at(fd_down_x, fd_down_y)) {
+                    sound_effect_play(SOUND_EFFECT_ICON);
+                    fd_ok();
+                } else if (fd_arrow_at(fd_down_x, fd_down_y) != 0) {
+                    // Arrow taps click like the desktop scrollbar buttons.
+                    sound_effect_play(SOUND_EFFECT_ICON);
+                } else if (fd_name_at(fd_down_x, fd_down_y)) {
+                    keyboard_start_capture(fd_typed, FILE_NAME_MAX, 0,
+                        FD_PANEL_W - 8, FONT_SMALL_PLAIN);
+                } else {
+                    int row = fd_row_at(fd_down_x, fd_down_y);
+                    if (row >= 0 && fd_scroll + row < fd_list->num_files) {
+                        sound_effect_play(SOUND_EFFECT_ICON);
+                        fd_select_row(row);
+                    }
+                }
+            }
+            fd_pressed_row = -1;
+            fd_pressed_button = 0;
+            fd_pressed_arrow = 0;
+            render_pending = 1;
+            return 1;
+        }
+        return 1;
+    }
+
+    if (city_visible && message_list_visible) {
+        // Modal message list: drag scrolls, tap opens a row or presses the
+        // arrow/help/close buttons.
+        if (event_type == SDL_FINGERDOWN) {
+            message_list_down_x = x;
+            message_list_down_y = y;
+            message_list_drag_start = y;
+            message_list_drag_scroll = message_list_scroll;
+            message_list_drag_moved = 0;
+            message_list_pressed_row = message_list_row_at(x, y);
+            message_list_pressed_button =
+                message_list_help_at(x, y) ? 1 :
+                (message_list_close_at(x, y) ? 2 : 0);
+            int direction = message_list_arrow_at(x, y);
+            if (direction != 0) {
+                message_list_scroll += direction;
+                clamp_message_list_scroll();
+                message_list_pressed_row = -1;
+            }
+            render_pending = 1;
+            return 1;
+        }
+        if (event_type == SDL_FINGERMOTION) {
+            if ((message_list_drag_start - y < 0 ? y - message_list_drag_start
+                                                 : message_list_drag_start - y) > 6) {
+                message_list_drag_moved = 1;
+            }
+            if (message_list_drag_moved) {
+                // Round-to-nearest row shift from the drag origin.
+                int shift = (2 * (message_list_drag_start - y) + MSG_ROW_H) /
+                    (2 * MSG_ROW_H);
+                message_list_scroll = message_list_drag_scroll + shift;
+                clamp_message_list_scroll();
+                message_list_pressed_row = -1;
+                message_list_pressed_button = 0;
+                render_pending = 1;
+            }
+            return 1;
+        }
+        if (event_type == SDL_FINGERUP) {
+            if (!message_list_drag_moved) {
+                if (message_list_close_at(message_list_down_x, message_list_down_y)) {
+                    sound_effect_play(SOUND_EFFECT_ICON);
+                    message_list_visible = 0;
+                    message_list_reopen = 0;
+                } else if (message_list_help_at(message_list_down_x,
+                               message_list_down_y)) {
+                    sound_effect_play(SOUND_EFFECT_ICON);
+                    message_list_visible = 0;
+                    message_list_reopen = 1;
+                    render_pending = 1;
+                    window_message_dialog_show(MESSAGE_DIALOG_MESSAGES,
+                        window_city_draw_all);
+                } else {
+                    int row = message_list_row_at(message_list_down_x,
+                        message_list_down_y);
+                    if (row >= 0) {
+                        sound_effect_play(SOUND_EFFECT_ICON);
+                        message_list_open_row(row);
+                    }
+                }
+            }
+            message_list_pressed_row = -1;
+            message_list_pressed_button = 0;
+            render_pending = 1;
+            return 1;
+        }
+        return 1;
+    }
 
     if (city_visible && open_menu) {
         // The dropdown is modal on the bottom screen. The item is chosen at
@@ -1066,11 +2079,24 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
         minimap_drag = 0;
         pressed_menubar = 0;
         render_pending = 1;
-        if (menu_callback && activate_button > 0) {
-            menu_callback(activate_button, 0);
-        } else if (dialog_visible && dialog_callback && activate_button > 0) {
+        if (dialog_visible && dialog_callback && activate_button > 0) {
+            // Dialogs take priority: a text dialog can be raised while the
+            // main menu stays active underneath.
             sound_effect_play(SOUND_EFFECT_ICON);
-            dialog_callback(activate_button == 1);
+            if (dialog_message_mode && activate_button == 1) {
+                // Advisor button: open that advisor, as on the desktop.
+                dialog_advisor_clicked();
+            } else {
+                // The close button, and the OK button of the other dialog
+                // styles, all count as "accepted".
+                dialog_callback(activate_button == 1);
+            }
+        } else if (menu_callback && activate_button > 0) {
+            // The main menu's own handler does not play a click sound; the
+            // desktop path gets one from generic/image button handling, which
+            // this touch path bypasses.
+            sound_effect_play(SOUND_EFFECT_ICON);
+            menu_callback(activate_button, 0);
         } else if (city_visible && in_bounds) {
             if (activate_button > 0) {
                 city_button_clicked(activate_button - 1);
@@ -1095,6 +2121,20 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
 
 void n3ds_bottom_screen_render(void)
 {
+    if (file_dialog_visible) {
+        // Typed text (through the system keyboard) and the 500ms not-exist
+        // message expire without any touch events, so keep the dialog
+        // redrawing while either is active.
+        if (fd_msg_time != 0) {
+            if (time_get_millis() - fd_msg_time >= FD_NOT_EXIST_TIMEOUT) {
+                fd_msg_time = 0;
+            }
+            render_pending = 1;
+        }
+        if (keyboard_is_capturing()) {
+            render_pending = 1;
+        }
+    }
     if (!texture || !renderer || !render_pending) {
         return;
     }

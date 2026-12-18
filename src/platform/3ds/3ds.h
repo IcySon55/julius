@@ -46,6 +46,14 @@
 #define PLATFORM_ENABLE_INIT_CALLBACK
 void platform_init_callback(void);
 
+/*
+ * Returns non-zero when running on New 3DS family hardware (New 3DS, New 3DS XL,
+ * New 2DS XL), which has a faster CPU and more memory than the original models.
+ * Detected at runtime from apt:srvrd, so a single build works on every model;
+ * returns 0 on the Old 3DS/Old 2DS and when detection fails.
+ */
+int platform_is_new_3ds(void);
+
 #define PLATFORM_USE_SOFTWARE_CURSOR
 
 /*

@@ -10,7 +10,13 @@ typedef void (*n3ds_bottom_screen_dialog_callback)(int accepted);
 
 void n3ds_bottom_screen_show_main_menu(n3ds_bottom_screen_menu_callback callback);
 int n3ds_bottom_screen_show_quit_dialog(
-    int title_group, int title_id, int message_id, n3ds_bottom_screen_dialog_callback callback);
+    int title_group, int title_id, int body_group, int body_id,
+    n3ds_bottom_screen_dialog_callback callback);
+int n3ds_bottom_screen_show_text_dialog(const uint8_t *title, const uint8_t *body,
+    const uint8_t *extra, n3ds_bottom_screen_dialog_callback callback);
+int n3ds_bottom_screen_show_message_dialog(int month, int year,
+    const uint8_t *title, const uint8_t *body, int advisor,
+    n3ds_bottom_screen_dialog_callback callback);
 void n3ds_bottom_screen_hide_quit_dialog(void);
 void n3ds_bottom_screen_show_graphics_loading(void);
 void n3ds_bottom_screen_set_graphics_progress(int progress);
@@ -19,6 +25,8 @@ void n3ds_bottom_screen_hide_main_menu(void);
 int n3ds_bottom_screen_main_menu_active(void);
 void n3ds_bottom_screen_show_city(void);
 void n3ds_bottom_screen_hide_city(void);
+void n3ds_bottom_screen_show_message_list(void);
+int n3ds_bottom_screen_show_file_dialog(int dialog_type);
 int n3ds_bottom_screen_city_active(void);
 int n3ds_bottom_screen_owns_window_id(Uint32 window_id);
 int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 event_type);

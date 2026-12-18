@@ -22,6 +22,9 @@
 #include "scenario/request.h"
 #include "window/advisors.h"
 #include "window/city.h"
+#ifdef __3DS__
+#include "platform/3ds/bottom_screen.h"
+#endif
 
 #define MAX_HISTORY 200
 
@@ -85,6 +88,9 @@ static struct {
     int text_height_blocks;
     int text_width_blocks;
     int focus_button_id;
+#ifdef __3DS__
+    int bottom_screen;
+#endif
 } data;
 
 static struct {
@@ -410,6 +416,11 @@ static void draw_background_video(void)
 
 static void draw_background(void)
 {
+#ifdef __3DS__
+    if (data.bottom_screen) {
+        return;
+    }
+#endif
     if (data.background_callback) {
         data.background_callback();
     } else {
@@ -480,6 +491,11 @@ static void draw_foreground_video(void)
 
 static void draw_foreground(void)
 {
+#ifdef __3DS__
+    if (data.bottom_screen) {
+        return;
+    }
+#endif
     graphics_in_dialog();
     if (data.show_video) {
         draw_foreground_video();
@@ -549,8 +565,25 @@ static int handle_input_normal(const mouse *m_dialog, const lang_message *msg)
     return 0;
 }
 
+#ifdef __3DS__
+static void message_dialog_touch(int accepted)
+{
+    button_close(0, 0);
+}
+#endif
+
 static void handle_input(const mouse *m, const hotkeys *h)
 {
+#ifdef __3DS__
+    if (data.bottom_screen) {
+        // The bottom screen owns the OK button; the top screen just needs to
+        // honour back/enter.
+        if (input_go_back_requested(m, h) || h->enter_pressed) {
+            button_close(0, 0);
+        }
+        return;
+    }
+#endif
     data.focus_button_id = 0;
     const mouse *m_dialog = mouse_in_dialog(m);
     const lang_message *msg = lang_get_message(data.text_id);
@@ -589,6 +622,12 @@ static void button_close(int param1, int param2)
     cleanup();
     window_go_back();
     window_invalidate();
+#ifdef __3DS__
+    if (data.bottom_screen) {
+        n3ds_bottom_screen_hide_quit_dialog();
+        data.bottom_screen = 0;
+    }
+#endif
 }
 
 static void button_help(int param1, int param2)
@@ -641,6 +680,13 @@ void window_message_dialog_show(int text_id, void (*background_callback)(void))
         get_tooltip
     };
     init(text_id, background_callback);
+#ifdef __3DS__
+    data.bottom_screen = n3ds_bottom_screen_show_message_dialog(
+        player_message.month, player_message.year,
+        lang_get_message(text_id)->title.text,
+        lang_get_message(text_id)->content.text,
+        player_message.message_advisor, message_dialog_touch);
+#endif
     window_show(&window);
 }
 

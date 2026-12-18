@@ -95,6 +95,16 @@ static void draw_paused_banner(void)
 
 static void draw_time_left(void)
 {
+    // Desktop positions this readout just below the top menu bar (label at
+    // y=25, text at y=29); the 3DS top screen has no top menu, so it sits
+    // flush at the top instead.
+#ifdef __3DS__
+    int label_y = 0;
+    int text_y = 4;
+#else
+    int label_y = 25;
+    int text_y = 29;
+#endif
     if (scenario_criteria_time_limit_enabled() && !city_victory_has_won()) {
         int years;
         if (scenario_criteria_max_year() <= game_time_year() + 1) {
@@ -103,9 +113,9 @@ static void draw_time_left(void)
             years = scenario_criteria_max_year() - game_time_year() - 1;
         }
         int total_months = 12 - game_time_month() + 12 * years;
-        label_draw(1, 25, 15, 1);
-        int width = lang_text_draw(6, 2, 6, 29, FONT_NORMAL_BLACK);
-        text_draw_number(total_months, '@', " ", 6 + width, 29, FONT_NORMAL_BLACK);
+        label_draw(1, label_y, 15, 1);
+        int width = lang_text_draw(6, 2, 6, text_y, FONT_NORMAL_BLACK);
+        text_draw_number(total_months, '@', " ", 6 + width, text_y, FONT_NORMAL_BLACK);
     } else if (scenario_criteria_survival_enabled() && !city_victory_has_won()) {
         int years;
         if (scenario_criteria_max_year() <= game_time_year() + 1) {
@@ -114,9 +124,9 @@ static void draw_time_left(void)
             years = scenario_criteria_max_year() - game_time_year() - 1;
         }
         int total_months = 12 - game_time_month() + 12 * years;
-        label_draw(1, 25, 15, 1);
-        int width = lang_text_draw(6, 3, 6, 29, FONT_NORMAL_BLACK);
-        text_draw_number(total_months, '@', " ", 6 + width, 29, FONT_NORMAL_BLACK);
+        label_draw(1, label_y, 15, 1);
+        int width = lang_text_draw(6, 3, 6, text_y, FONT_NORMAL_BLACK);
+        text_draw_number(total_months, '@', " ", 6 + width, text_y, FONT_NORMAL_BLACK);
     }
 }
 

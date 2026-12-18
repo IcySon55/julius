@@ -16,6 +16,7 @@ The port is maintained on the `3ds` branch. Its implementation follows the proje
 - The `N3DS_NO_WIDE_SCREEN` compile definition (in [src/platform/julius.c](src/platform/julius.c)) disables the wide-mode hint entirely, for emulator testing where the console model cannot be forced to Old 2DS (the SDL fallback trigger). It is applied only to the `julius_emu` target; hardware builds (CIA and the regular 3DSX) must never define it.
 - Startup presents the title-card artwork and a "Loading..." progress bar on the bottom screen before initializing audio and loading the intro music, so any delay there is visible rather than a blank screen. The bar spans main/empire graphics, enemy graphics, fonts, and model loading. Sound-effect paths are resolved only when first used instead of probing every sound file during startup. Graphics files are read and converted in chunks with short yields so audio can keep filling its buffer. Startup then opens the main menu directly without a title-card input prompt.
 - The Quit Empire confirmation uses the full bottom screen on 3DS, with touchscreen Yes/No targets; other popup dialogs retain their normal behavior.
+- City message popups (debt/bailout, fires, riots, population milestones, Caesar's requests) render on the bottom screen with the message list's button styling. Message video still plays on the top screen; see "Porting the city message popup" below for the open items.
 - In the city view, the top screen is a clear, full-width map view (no sidebar or top menu), and the bottom screen replaces the sidebar with a minimap and control panel. Tapping the minimap jumps the camera, exactly like the desktop sidebar minimap. The control buttons cover messages, go-to-problem, map rotation (north/left/right), the four primary build menus (houses, land, roads, water), undo, overlays, pause, and cancel-construction. Undo and cancel only appear when they are actionable. The top screen keeps the stylus for map interaction while the bottom screen handles touch, so both work at the same time.
 - The city bottom screen is being reworked to match a handheld-style HUD mockup (`3ds/samples/bottom_screen_example.png`). A marble dialog-panel backdrop (`res/3ds/bottom_screen_backdrop.png`, 320x240) is the base layer (also under the quit dialog), with transparent cutouts for the live widgets. It is converted to the engine's native `0xRRGGBB` pixel format (keyed transparency `0xf700ff`) by `extracted-graphics/png_to_engine.py` into a generated C array, and blitted into the canvas before the widgets. The minimap is clamped to a diamond slot: it renders into its bounding rectangle and the four corners outside the diamond are masked back to the backdrop marble. The control buttons are laid out per the mockup: left column has review-assignment and point-north; the overlays menu reuses the old collapse-sidebar slot; a 3x4 grid opens the twelve building categories (housing, land, roads / water, health, temples / education, entertainment, government / engineering, security, industry); the bottom row is cancel-undo, messages, and cycle-trouble-spots; rotate left/right sit below the minimap. Cancel-undo cancels an active construction or undoes the last step. Buttons follow the desktop sidebar's enable rules: build categories with no available buildings, messages with none, go-to-problem with no problem area, and cancel-undo with nothing to cancel or undo all draw the dimmed frame (image_id + 3) and ignore taps. Remaining phase: the top menu bar (File/Options/Help/Advisors), advisor portrait, and date/speed/population readouts over the baked-in rounded panels.
 - At the main menu, the top screen shows the backdrop and version number while the bottom touchscreen shows the six menu controls. Touch activates the same actions as the existing menu buttons; outside the main menu, the bottom screen remains the game's touchpad. Bottom-window size events are isolated from top-screen scaling, and the bottom window does not steal keyboard focus from the top. The new-career name field waits for a touch before opening the native keyboard, so the entry screen renders first. The keyboard starts with the current input-box text and replaces it when confirmed.
@@ -46,6 +47,25 @@ The 3DS raw circle-pad values are only about +/-160. SDL's n3ds joystick driver 
 The same patch makes the top-screen framebuffer driver wait for `gspWaitForVBlank()` before copying into the back buffer and swapping. The bottom-screen menu render follows the top-screen present without an additional vblank wait, so a second window does not halve the frame rate. Previously the 3DS SDL software renderer advertised `SDL_RENDERER_PRESENTVSYNC`, but its framebuffer driver never waited for vblank, leaving the game loop unpaced. The optional `SDL_N3DS_VSYNC` hint can disable the wait for diagnosis.
 
 Cursor movement is computed once per rendered frame. With vblank pacing, the display can show at most one cursor update per refresh (nominally 60 Hz). More input polling could reduce latency, but cannot create extra visible frames. If further smoothness work is needed, measure actual frame pacing first; if it is already stable, tune cursor response or decouple input sampling from rendering rather than blindly increasing the render rate. The project's `DRAW_FPS` instrumentation is selective (city and a few related windows), so it may not report every screen.
+
+## Console model and CPU budget
+
+The port detects the console at runtime instead of shipping per-model builds. `platform_is_new_3ds()` in [src/platform/3ds/3ds.c](src/platform/3ds/3ds.c) calls libctru's `APT_CheckNew3DS()` (apt:srvrd) once and caches the result; on the New 3DS family it then grants the app a 100% CPU time budget with `APT_SetAppCpuTimeLimit()` and reads the granted value back with `APT_GetAppCpuTimeLimit()`. The Old 3DS and Old 2DS are left on the system default. Detection failures are non-fatal: they log and fall back to the original-model behavior.
+
+```
+Console: New 3DS family, CPU time limit 100%
+```
+
+is written to the startup log alongside the memory figures, so a hardware run reports which model and budget were actually in effect.
+
+The CPU time limit is a **percentage of each vblank**, not a clock override, so it only buys headroom where the CPU can use it. Raising it raises what fits inside a 60 Hz frame, which is relevant to the unresolved cursor-smoothness question above rather than being a guaranteed speedup by itself.
+
+Two things follow from how the simulation is paced, and both matter when reading hardware results:
+
+- `game_speed_get_elapsed_ticks()` in [src/game/speed.c](src/game/speed.c) derives the number of ticks from **elapsed wall-clock time**, not from frame count. At the normal 10%--100% speeds only about one tick per frame is needed, so the per-frame cap never engages there. It only matters at the hyper speeds (200%--500%), where a single frame owes 8--33 ticks.
+- The render loop is vblank-paced, so a frame that exhausts its CPU budget waits for the next vblank to present. Extra ticks per frame help only while the CPU budget is the thing that is saturated.
+
+`MAX_TICKS_PER_FRAME` (engine default 20) bounds how much backlog one frame clears; the engine supplies it through a weak `platform_get_max_ticks_per_frame()` so a port can raise it without touching `game/speed.c`. The 3DS port doubles it to 40 on the New 3DS family and keeps 20 elsewhere, because on the older models running further past a tick's cost overruns the vblank and makes the game run slower rather than faster.
 
 ## Memory and shutdown
 
@@ -86,6 +106,184 @@ The `julius_3dsx` target produces a Homebrew Launcher executable; `julius_cia` p
 
 The `3ds/` directory is local scratch/output (gitignored), and may contain hardware logs, crash dumps, debugger files, and staged binaries. Do not clean it recursively.
 
+## Bottom-screen UI
+
+The bottom screen renders a custom HUD (see `src/platform/3ds/bottom_screen.c`)
+instead of the desktop sidebar/top menu. Compositing: each frame, `draw_content()`
+saves the shared game-canvas region (0,0,320,240), black-fills it, draws the
+marble backdrop plus UI using normal engine primitives, copies that region into
+the bottom SDL texture, and restores the canvas. The whole screen repaints on
+every `render_pending` tick, so bottom-screen widgets must never rely on
+"unchanged since last frame" caching (the minimap is drawn with `force=1`).
+
+### Touch conventions
+
+- In city mode only `touchId == 1` (the bottom stylus) is consumed here; the top
+  screen keeps map interaction.
+- The N3DS SDL driver resets touch coordinates before sending touch-up, so taps
+  are decided at FINGERDOWN, the last position is remembered, and activation
+  happens at FINGERUP using remembered coordinates.
+- Button hit indices are 1-based in the touch layer (0 = "no button").
+- Modal panels (menu dropdowns, the message list) get an early branch in
+  `n3ds_bottom_screen_handle_touch()` that consumes every event; scrolling uses
+  drag with a ~6px threshold so small movements do not steal taps.
+
+### Porting desktop windows
+
+Three integration patterns, all already used by ported windows:
+
+1. **Modal bottom panel** (message list): the content lives entirely in
+   `bottom_screen.c` as state + draw + touch handling. Do *not* push a
+   `WINDOW_*` window; the window queue is a 3-slot ring (`MAX_QUEUE`) and
+   desktop handlers that call `window_go_back()` assume specific stack layout.
+   Keeping the city window current avoids all stack bookkeeping.
+2. **Window wrapper** (popup and plain-message dialogs): the desktop window is
+   still shown, but with a `bottom_screen` flag. When
+   `n3ds_bottom_screen_show_*_dialog()` succeeds, the window's
+   draw_background/draw_foreground early-return and `handle_input` only honors
+   back/enter; `close()` calls the bottom-screen hide function. If resources
+   are unavailable the window falls back to normal top-screen rendering.
+3. **Window wrapper with a shared bottom-screen panel** (city message popup):
+   pattern 2, but the content is drawn by a panel that other ported windows
+   reuse. See the next section for what this costs.
+
+Menu items opened from the bottom dropdowns go through
+`widget_top_menu_click()`, which pushes `WINDOW_TOP_MENU` first so handlers
+that `window_go_back()` to dismiss the menu behave exactly as on desktop, then
+pops it again if a toggle-style handler left it current.
+
+### Porting the city message popup
+
+What the city message popup turned out to be, and the constraints found while
+porting it. Recorded here because most of it is not visible from the code.
+
+**It is not a window of its own.** The debt/bailout messages look like they
+should have a dedicated dialog, but `emperor.c` posts them with
+`city_message_post(1, ...)`, which flows through `show_message_popup()` into the
+shared `WINDOW_MESSAGE_DIALOG`
+([src/window/message_dialog.c](src/window/message_dialog.c)). The same window
+renders fire/riot/collapse messages, population milestones, Caesar's requests,
+and every other city message. Porting it therefore ports all of them at once.
+The `1` argument is `use_popup`: when the city is current it shows immediately,
+otherwise the message is enqueued and popped later by
+`city_message_process_queue()` from the city window's draw.
+
+**Its content is richer than the dialogs already ported.** Before choosing a
+pattern, check which of these the target message actually uses:
+
+- A title, subtitle, and a picture whose offset comes from the language file
+  (`msg->title`, `msg->subtitle`, `msg->image`), positioned by
+  `outer_panel_draw` from `msg->x/y/width_blocks`.
+- A body of **rich text**, not plain text. See below.
+- An optional **video** (`.smk`, from `msg->video.text`), played on the top
+  screen via `video_start()`. Popups with video take a completely separate
+  draw path (`draw_background_video`/`draw_foreground_video`).
+- Up to three buttons: an advisor button (bottom-left, selected by
+  `get_advisor_button()` from the message's advisor), a "go to problem" button
+  (only for `MESSAGE_TYPE_DISASTER`/`MESSAGE_TYPE_INVASION`), and a close
+  button (bottom-right).
+
+**Message bodies are rich text.** Handing them to the plain text renderer prints
+the markup literally. The codes, read out of `rich_text.c`'s parser:
+
+| Code | Meaning |
+| --- | --- |
+| `@G<id>` | inline picture from `GROUP_MESSAGE_IMAGES` |
+| `@P` | paragraph break (indented next line) |
+| `@L` | plain line break |
+| `@<id>` | hyperlink to another message; the following words become the link |
+
+`strip_message_markup()` removes them and turns both break codes into `\n`, so
+the text still reads. The picture and the link are lost. Verified against a
+standalone harness covering `@` alone, a trailing `@`, unknown codes, and a null
+body: no infinite loop, and both break codes become newlines.
+
+**Rich-text link stripping had one non-obvious correction.** `@L` was first
+treated as a no-op deletion. Reading the parser showed it forces a break, same
+as `@P` but without the indent, so it now becomes `\n`.
+
+**The button set is the part that is easy to get wrong.** The first attempt
+reused the quit/text dialog chrome, which draws a single centered OK button.
+The message dialog's real layout is the message list's: advisor/help icon
+bottom-left, close icon bottom-right. `n3ds_bottom_screen_show_message_dialog()`
+sets `dialog_message_mode`, which selects the message branch of
+`draw_quit_dialog()` and a separate hit test in `quit_dialog_button_at()`, using
+the message list's `MSG_HELP_X`, `MSG_CLOSE_X`, and `MSG_BTN_Y`. The date is
+drawn above the body with `lang_text_draw_month_year_max_width`.
+
+Two consequences worth remembering for the next dialog ported this way:
+
+- A dialog with two explicit buttons must not use the text dialog's
+  "tap anywhere dismisses" rule; `quit_dialog_button_at()` returns 0 outside
+  the buttons.
+- `message_dialog_advisor_image_id()` mirrors `get_advisor_button()`, so a
+  message with no advisor falls back to the help icon, as on the desktop.
+
+**Advisor taps are only partly wired.** Tapping the advisor follows
+`button_advisor()`: it opens that advisor screen, or the city view if none is
+available. A message with no advisor does nothing. The desktop opens the help
+dialog there, but that dialog reuses `WINDOW_MESSAGE_DIALOG`, so showing it
+while a message popup is current would clobber the window stack (see the
+`MAX_QUEUE` note above). Wiring it needs close-then-open, not a direct call.
+
+**Closing returns to the message list.** On desktop the list window stays
+underneath the dialog, so `window_go_back()` lands back on it. The bottom
+screen emulates that with a `message_list_reopen` flag: tapping a list row or
+its help button sets it, and `n3ds_bottom_screen_show_city()` consumes it to
+reopen the list (scroll position and all) instead of returning to city
+controls. The list's own close button, and returning to the main menu, clear
+it. Only *closing* the dialog returns to the list: the advisor button (and a
+problem jump, if ever added) clears the flag first, because on desktop those
+close every dialog — the advisor window's back handler calls
+`window_city_show()` directly, so the player always lands back on the city.
+
+**Video is deliberately not ported.** `data.show_video` is left alone, so a
+popup with a video still plays it on the top screen and only the no-video case
+falls through to the bottom panel. The two overlap while a video plays: the
+video is not shown on the bottom screen. Resolving that is open work.
+
+**Lesson for the next port:** the reference layout matters more than the
+chrome. Reusing an existing dialog's look is faster but silently changes the
+button set and positioning; check the desktop window's `draw_foreground()` for
+which buttons it actually draws before picking a chrome.
+
+### Reference template: the message list
+
+`draw_message_list()` is the model for new bottom-screen dialogs:
+
+- **Layout constants first** (`MSG_*` defines at the section top), coordinates
+  from an approved mockup; document panel bounds, e.g.
+  `(9,36) -> (271,196) = 262x160`.
+- **Chrome from engine primitives**: `outer_panel_draw` for the frame,
+  `inner_panel_draw`-composed sunken list, `scrollbar_type` + `scrollbar_draw`
+  for the scroll widget (arrows + knob, same images/math as desktop),
+  `GROUP_CONTEXT_ICONS` for help/close buttons.
+- **Non-tile-aligned panel widths**: do not clip `inner_panel_draw` (it slices
+  the bevel gradients). Assemble instead: draw the body, cover the body's end
+  bevel with flat interior tiles, then draw the edge band shifted so its
+  highlight completes exactly at the target edge. Band ids cycle with
+  `(7*(yy-1)) % 35` to mirror `inner_panel_draw`'s `image_y` wrap.
+- **Text**: titles via `bottom_title_draw()` / `bottom_title_text_draw()`
+  (auto-downshift from the large font when the string overflows the title
+  bar). Body/list/footer text uses `FONT_SMALL_PLAIN` with explicit
+  `COLOR_*` tints — the small font has no color variants, so pass the color
+  (`lang_text_draw_colored`, `text_draw`, ...).
+- **Row highlighting**: pressed row tints red (`COLOR_FONT_RED`), others
+  white, mirroring the desktop's focus font swap.
+- **Numbers/badges**: white glyph with a black pass offset `(+1,+1)` drawn
+  first (down-right shadow).
+- **State hygiene**: the show function initializes from game state
+  (`city_message_sort_and_compact`, stored scroll position); `hide_city` and
+  any mode change must clear the panel's state flags.
+
+Checklist for a new window: pick a pattern above; check which buttons the
+desktop window's `draw_foreground()` actually draws (the chrome you reuse decides
+this, and reusing the wrong one is the easiest mistake to make); add state +
+layout constants; draw last in the city content (modals paint over buttons); add
+the modal touch branch; wire the existing action (button/menu item) to the new
+show function; verify window-stack behaviour after close by re-opening a
+different menu afterwards.
+
 ## Debugging and known caveats
 
 - Normal logs are available as `julius-log.txt` in the game data folder. The 3DS startup log includes detected screen dimensions, resource memory, SDL driver, and whether DSP firmware was found.
@@ -93,3 +291,4 @@ The `3ds/` directory is local scratch/output (gitignored), and may contain hardw
 - A prior Rosalina debugging attempt attached to a suspended background process and froze the console. For live debugging, use Rosalina's “Force-debug next application at launch” with a fresh launch; do not attach to an already-suspended background instance.
 - Azahar 2127.1.1 did not correctly composite the 800-pixel wide framebuffer; this was addressed upstream in azahar-emu/azahar#2976. Azahar 2128.0-alpha1 was used for subsequent emulator checks. Azahar pauses rendering when unfocused and does not accept the synthetic input used in earlier tests, so foreground it before evaluating frame pacing or controls.
 - The remaining user-reported issue is cursor smoothness. The dead-zone fix is confirmed working on hardware; no current frame-rate measurement has established whether the remaining roughness comes from dropped frames, input sampling, or cursor acceleration.
+- The city message popup port has not been checked on hardware or in the emulator. Its layout was reasoned from the message-list constants rather than seen rendered, so verify the button positions and the date line against the HUD mockup. Open items on that dialog: the no-advisor case is inert (see the porting section), and message video still plays on the top screen while the bottom panel shows the text.

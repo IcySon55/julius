@@ -7,7 +7,15 @@
 #include "graphics/window.h"
 #include "input/scroll.h"
 
-#define MAX_TICKS_PER_FRAME 20
+/*
+ * Weak default: an overloaded platform still advances the city on any frame that
+ * overran a tick, but never by more than MAX_TICKS_PER_FRAME. Platforms with
+ * spare headroom override this to run more per frame.
+ */
+__attribute__((weak)) int platform_get_max_ticks_per_frame(void)
+{
+    return MAX_TICKS_PER_FRAME;
+}
 
 static const time_millis MILLIS_PER_TICK_PER_SPEED[] = {
     702, 502, 352, 242, 162, 112, 82, 57, 37, 22, 16
@@ -70,14 +78,15 @@ int game_speed_get_elapsed_ticks(void)
         data.last_update = now;
         return 1;
     }
+    int max_ticks = platform_get_max_ticks_per_frame();
     int ticks = diff / millis_per_tick;
     if (!ticks) {
         return 0;
-    } else if (ticks <= MAX_TICKS_PER_FRAME) {
+    } else if (ticks <= max_ticks) {
         data.last_update = now - (diff % millis_per_tick); // account for left-over millis in this frame
         return ticks;
     } else {
         data.last_update = now;
-        return MAX_TICKS_PER_FRAME;
+        return max_ticks;
     }
 }

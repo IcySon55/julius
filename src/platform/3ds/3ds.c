@@ -1,6 +1,7 @@
 #include "3ds.h"
 #include "3ds_trace.h"
 
+#include "game/speed.h"
 #include "graphics/screen.h"
 #include "input/mouse.h"
 #include "input/touch.h"
@@ -246,6 +247,73 @@ static void on_dsp_hook(DSP_HookType hook)
  */
 void aptDspCancel(void);
 
+/*
+ * Console model and CPU time budget.
+ *
+ * apt:srvrd reports whether the title runs on New 3DS family hardware, and
+ * apt:serv sets how much of each vblank the app may use. Homebrew titles get 80%
+ * of a vblank by default; New 3DS family consoles can be granted 100%. The limit
+ * is a percentage of the vblank, not a clock change, so raising it does nothing
+ * on the Old 3DS/Old 2DS, where less than 80% is already all the CPU has.
+ *
+ * Detection is runtime rather than a build flag so one build covers every model.
+ */
+static struct {
+    int checked;
+    int is_new_3ds;
+    int cpu_time_limit;
+} n3ds_caps;
+
+static void detect_n3ds_caps(void)
+{
+    n3ds_caps.checked = 1;
+    n3ds_caps.is_new_3ds = 0;
+    n3ds_caps.cpu_time_limit = 0;
+
+    bool is_new = false;
+    if (R_FAILED(APT_CheckNew3DS(&is_new))) {
+        SDL_Log("New 3DS detection failed: assuming the original models");
+        return;
+    }
+    n3ds_caps.is_new_3ds = is_new ? 1 : 0;
+
+    // 100% only buys headroom on the New 3DS family, whose faster CPU can use
+    // it. On the older models there is no spare capacity to grant, so leave the
+    // system default in place.
+    if (!is_new) {
+        return;
+    }
+    if (R_FAILED(APT_SetAppCpuTimeLimit(100))) {
+        SDL_Log("Could not raise the CPU time limit: keeping the default");
+        return;
+    }
+    // Read the value back rather than assuming it took, so the startup log
+    // reports what the kernel actually granted. Runs once, not per frame.
+    u32 percent = 0;
+    if (R_SUCCEEDED(APT_GetAppCpuTimeLimit(&percent))) {
+        n3ds_caps.cpu_time_limit = (int) percent;
+    }
+}
+
+int platform_is_new_3ds(void)
+{
+    if (!n3ds_caps.checked) {
+        detect_n3ds_caps();
+    }
+    return n3ds_caps.is_new_3ds;
+}
+
+/*
+ * Raise the per-frame tick cap on New 3DS family hardware, which has the CPU
+ * headroom to simulate more per frame at the hyper speeds. The Old 3DS/Old 2DS
+ * keeps the engine default: running past what a tick costs there makes the whole
+ * frame overrun the vblank, so the game would run slower rather than faster.
+ */
+int platform_get_max_ticks_per_frame(void)
+{
+    return platform_is_new_3ds() ? MAX_TICKS_PER_FRAME * 2 : MAX_TICKS_PER_FRAME;
+}
+
 void platform_prepare_exit(void)
 {
     /*
@@ -275,5 +343,10 @@ void platform_init_callback(void)
     SDL_Log("Memory: application region %d KiB, heap %d KiB, linear heap %d KiB",
         (int) (osGetMemRegionSize(MEMREGION_APPLICATION) / 1024),
         (int) (envGetHeapSize() / 1024), (int) (envGetLinearHeapSize() / 1024));
+    if (!n3ds_caps.checked) {
+        detect_n3ds_caps();
+    }
+    SDL_Log("Console: %s, CPU time limit %d%%", n3ds_caps.is_new_3ds ? "New 3DS family" : "original 3DS",
+        n3ds_caps.cpu_time_limit);
     log_dsp_firmware_presence();
 }

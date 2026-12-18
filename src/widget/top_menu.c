@@ -29,6 +29,10 @@
 #include "window/sound_options.h"
 #include "window/speed_options.h"
 
+#ifdef __3DS__
+#include "platform/3ds/bottom_screen.h"
+#endif
+
 enum {
     INFO_NONE = 0,
     INFO_FUNDS = 1,
@@ -225,12 +229,19 @@ int widget_top_menu_item_info(int menu_id, int visible_index, int *text_group, i
     return 0;
 }
 
-void widget_top_menu_item_activate(int menu_id, int visible_index)
+// Clicks a menu item the same way the desktop does: the top-menu window is
+// entered first (several item handlers call window_go_back() to pop it),
+// then the item's handler runs. Used by the 3DS bottom-screen dropdowns.
+void widget_top_menu_click(int menu_id, int visible_index)
 {
     if (menu_id < 1 || menu_id > 4) {
         return;
     }
     menu_bar_item *m = &menu[menu_id - 1];
+    data.open_sub_menu = menu_id;
+    data.focus_sub_menu_id = 0;
+    top_menu_window_show();
+
     int counted = 0;
     for (int i = 0; i < m->num_items; i++) {
         if (m->items[i].hidden) {
@@ -238,10 +249,19 @@ void widget_top_menu_item_activate(int menu_id, int visible_index)
         }
         if (counted == visible_index) {
             m->items[i].left_click_handler(m->items[i].parameter);
+            // Toggle-style items (autosave, help toggles) neither open a
+            // window nor clear the submenu state; if the menu window is
+            // still the current one, pop it so no stale dropdown is drawn.
+            if (window_is(WINDOW_TOP_MENU)) {
+                window_go_back();
+            }
+            data.open_sub_menu = 0;
+            data.focus_sub_menu_id = 0;
             return;
         }
         counted++;
     }
+    data.open_sub_menu = 0;
 }
 
 static void refresh_background(void)
@@ -455,6 +475,11 @@ static void menu_file_load_game(int param)
 {
     clear_state();
     building_construction_clear_type();
+#ifdef __3DS__
+    if (n3ds_bottom_screen_show_file_dialog(FILE_DIALOG_LOAD)) {
+        return;
+    }
+#endif
     window_go_back();
     window_file_dialog_show(FILE_TYPE_SAVED_GAME, FILE_DIALOG_LOAD);
 }
@@ -462,6 +487,11 @@ static void menu_file_load_game(int param)
 static void menu_file_save_game(int param)
 {
     clear_state();
+#ifdef __3DS__
+    if (n3ds_bottom_screen_show_file_dialog(FILE_DIALOG_SAVE)) {
+        return;
+    }
+#endif
     window_go_back();
     window_file_dialog_show(FILE_TYPE_SAVED_GAME, FILE_DIALOG_SAVE);
 }
@@ -469,6 +499,11 @@ static void menu_file_save_game(int param)
 static void menu_file_delete_game(int param)
 {
     clear_state();
+#ifdef __3DS__
+    if (n3ds_bottom_screen_show_file_dialog(FILE_DIALOG_DELETE)) {
+        return;
+    }
+#endif
     window_go_back();
     window_file_dialog_show(FILE_TYPE_SAVED_GAME, FILE_DIALOG_DELETE);
 }

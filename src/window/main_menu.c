@@ -128,9 +128,12 @@ static void handle_input(const mouse *m, const hotkeys *h)
     }
     if (h->load_file) {
 #ifdef __3DS__
-        n3ds_bottom_screen_hide_main_menu();
+        if (!n3ds_bottom_screen_show_file_dialog(FILE_DIALOG_LOAD))
 #endif
-        window_file_dialog_show(FILE_TYPE_SAVED_GAME, FILE_DIALOG_LOAD);
+        {
+            n3ds_bottom_screen_hide_main_menu();
+            window_file_dialog_show(FILE_TYPE_SAVED_GAME, FILE_DIALOG_LOAD);
+        }
     }
 }
 
@@ -144,6 +147,11 @@ static void confirm_exit(int accepted)
 static void button_click(int type, int param2)
 {
 #ifdef __3DS__
+    if (type == 2 && n3ds_bottom_screen_show_file_dialog(FILE_DIALOG_LOAD)) {
+        // The dialog took over the bottom screen; keep the main menu's
+        // callback so cancelling the dialog returns to the menu buttons.
+        return;
+    }
     n3ds_bottom_screen_hide_main_menu();
 #endif
     if (type == 1) {
