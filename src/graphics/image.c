@@ -9,9 +9,8 @@
 // FONT_MEDIUM_GREEN reuses FONT_NORMAL_GREEN's glyph bitmaps but draws them at
 // MEDIUM_GREEN_SCALE (60%) so bottom-screen dialogs fit more text. Font glyph
 // pixels in main_data are raw uncompressed color_t with COLOR_SG2_TRANSPARENT
-// marking background pixels. The normal green font copies source pixel values
-// directly (DRAW_TYPE_NONE with transparency check), so this does the same at
-// reduced resolution using nearest-neighbour sampling.
+// marking background pixels. Uses "any set pixel in the source block" sampling
+// (bolder than nearest-neighbour, which drops strokes at 60% scale).
 #define MEDIUM_GREEN_SCALE 60
 
 static void draw_scaled_letter(const image *img, const color_t *data, int x, int y)
@@ -31,15 +30,34 @@ static void draw_scaled_letter(const image *img, const color_t *data, int x, int
         return;
     }
     for (int oy = clip->clipped_pixels_top; oy < y_end; oy++) {
-        int sy = oy * img->height / out_h;
-        const color_t *row = data + sy * img->width;
+        // Source row range that maps to this output row.
+        int sy_start = oy * img->height / out_h;
+        int sy_end = (oy + 1) * img->height / out_h;
+        if (sy_end <= sy_start) {
+            sy_end = sy_start + 1;
+        }
         color_t *dst = graphics_get_pixel(x + clip->clipped_pixels_left, y + oy);
         for (int ox = clip->clipped_pixels_left; ox < x_end; ox++, dst++) {
-            int sx = ox * img->width / out_w;
-            color_t pixel = row[sx];
-            if (pixel != COLOR_SG2_TRANSPARENT) {
-                *dst = pixel;
+            // Source column range that maps to this output column.
+            int sx_start = ox * img->width / out_w;
+            int sx_end = (ox + 1) * img->width / out_w;
+            if (sx_end <= sx_start) {
+                sx_end = sx_start + 1;
             }
+            // "Any set pixel in the block" — bolder than nearest-neighbour,
+            // which drops strokes at 60% scale. Use the first non-transparent
+            // pixel found as the color source.
+            for (int sy = sy_start; sy < sy_end && sy < img->height; sy++) {
+                const color_t *row = data + sy * img->width;
+                for (int sx = sx_start; sx < sx_end && sx < img->width; sx++) {
+                    color_t pixel = row[sx];
+                    if (pixel != COLOR_SG2_TRANSPARENT) {
+                        *dst = pixel;
+                        goto found;
+                    }
+                }
+            }
+            found:;
         }
     }
 }
