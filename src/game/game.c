@@ -88,14 +88,43 @@ static int load_startup_assets(void)
 // and the first message popup draw from memory instead of stalling on I/O.
 // image_cache_group reports per-image progress, mapped into the
 // PROGRESS_FONT_END..PROGRESS_CACHE_END band of the startup bar.
-// Slice of the startup bar the current dialog-graphics group maps into.
-static int cache_progress_start;
-static int cache_progress_end;
+// The dialog graphics are cached as one weighted unit: the bar tracks the
+// total bytes of external bitmaps decoded across all groups, not the group
+// index, so it advances in proportion to the real work instead of stopping on
+// heavy groups and jumping on trivial ones. cache_base is the bytes of prior
+// groups and cache_total the grand total, both fixed before caching starts;
+// image_cache_group's per-image callback supplies the current group's running
+// byte count, so progress moves smoothly within a group as well as across.
+static int cache_base;
+static int cache_total;
 
-static void render_cache_group_progress(int progress)
+static void render_cache_progress(int group_done, int group_total)
 {
+    (void) group_total; // per-group byte tally; cache_total is the grand total.
+    if (cache_total <= 0) {
+        return;
+    }
+    int percent = (cache_base + group_done) * 100 / cache_total;
     n3ds_bottom_screen_set_graphics_progress(
-        cache_progress_start + progress * (cache_progress_end - cache_progress_start) / 100);
+        PROGRESS_FONT_END + percent * (PROGRESS_CACHE_END - PROGRESS_FONT_END) / 100);
+}
+
+// Bytes of external image data in a group, used to weight the cache progress.
+static int group_external_bytes(int group, int count)
+{
+    int base = image_group(group);
+    int bytes = 0;
+    for (int i = 0; i < count; i++) {
+        int id = base + i;
+        if (id < 0) {
+            break;
+        }
+        const image *img = image_get(id);
+        if (img && img->draw.is_external) {
+            bytes += img->draw.data_length;
+        }
+    }
+    return bytes;
 }
 
 static void cache_dialog_graphics(void)
@@ -110,14 +139,25 @@ static void cache_dialog_graphics(void)
         {GROUP_LABOR_PRIORITY_LOCK, 20}
     };
     const int group_count = (int) (sizeof(groups) / sizeof(groups[0]));
+
+    // Weight the bar by total external bytes so the cache phase moves in step
+    // with the actual decode work across every group. Tally each group's cost
+    // once, then cache in order.
+    int group_bytes[sizeof(groups) / sizeof(groups[0])];
+    cache_total = 0;
     for (int i = 0; i < group_count; i++) {
-        // Map this group's 0-100 progress into its slice of the cache band.
-        cache_progress_start = PROGRESS_FONT_END
-            + (PROGRESS_CACHE_END - PROGRESS_FONT_END) * i / group_count;
-        cache_progress_end = PROGRESS_FONT_END
-            + (PROGRESS_CACHE_END - PROGRESS_FONT_END) * (i + 1) / group_count;
-        image_cache_group(groups[i].group, groups[i].count, render_cache_group_progress);
+        group_bytes[i] = group_external_bytes(groups[i].group, groups[i].count);
+        cache_total += group_bytes[i];
     }
+
+    cache_base = 0;
+    for (int i = 0; i < group_count; i++) {
+        image_cache_group(groups[i].group, groups[i].count, render_cache_progress);
+        cache_base += group_bytes[i];
+    }
+    // Ensure the band ends exactly at PROGRESS_CACHE_END even if the last
+    // image's callback rounded short.
+    n3ds_bottom_screen_set_graphics_progress(PROGRESS_CACHE_END);
 }
 
 static void render_graphics_loading_progress(int progress)

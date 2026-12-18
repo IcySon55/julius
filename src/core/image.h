@@ -129,15 +129,24 @@ int image_load_enemy_with_progress(int enemy_id, image_load_progress_callback ca
 int image_group(int group);
 
 /**
+ * Progress callback for image_cache_group. Work is weighted by the number of
+ * bytes each external image costs to read from storage, so the reported total
+ * tracks real I/O cost rather than image count (inline images cost nothing).
+ * @param done Bytes of external image data decoded so far
+ * @param total Total bytes of external image data in the group
+ */
+typedef void (*image_cache_progress_callback)(int done, int total);
+
+/**
  * Pre-decodes every image in a group into the external-bitmap cache so later
  * draws skip reading and expanding them from storage. No-op for images that
  * are not external, and safe to call for any group. Use during a loading
  * screen to avoid first-use stalls for UI graphics such as dialogs.
  * @param group Image group to cache
  * @param count Number of images in the group to decode, starting at offset 0
- * @param callback Optional per-image progress callback (0-100), may be null
+ * @param callback Optional progress callback, may be null
  */
-void image_cache_group(int group, int count, image_load_progress_callback callback);
+void image_cache_group(int group, int count, image_cache_progress_callback callback);
 
 /**
  * Gets an image by id
