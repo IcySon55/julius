@@ -53,6 +53,12 @@ static void sync_bottom_screen_city(void)
         // click cancellations on the top screen produce no touch event that
         // would otherwise trigger it.
         n3ds_bottom_screen_refresh_city();
+    } else if (n3ds_bottom_screen_has_modal()) {
+        // A bottom-screen modal (the load/save/delete file dialog) is the top
+        // window. The city is still drawn underneath it but is no longer the
+        // current window, so without this guard the underlying-window redraw
+        // would call hide_city and tear the modal down. Keep the city state
+        // (and the modal) intact while it is merely paused behind the modal.
     } else {
         n3ds_bottom_screen_hide_city();
     }

@@ -211,6 +211,47 @@ state changed): it now calls `n3ds_bottom_screen_refresh_city()` after
 `show_city()`, so any invalidation repaints the control panel. Top-screen
 input therefore keeps the grid in sync without polling every frame.
 
+**Modals must occupy the window stack so the city pauses.** The engine pauses
+the city as a side effect of the window stack: `game_speed_get_elapsed_ticks()`
+in [src/game/speed.c](src/game/speed.c) returns ticks only when
+`window_get_id()` is a city-family window (`WINDOW_CITY`, `WINDOW_CITY_MILITARY`,
+build/overlay menus); any other current window means no ticks. The message
+dialog always worked because it is the real `WINDOW_MESSAGE_DIALOG` and only
+stubs its *top-screen* draw on 3DS. The bottom-screen load/save/delete file
+dialog originally never pushed a window, so `window_get_id()` stayed
+`WINDOW_CITY` and the city kept ticking behind the open dialog.
+
+The file dialog now hijacks the standard flow: `window_file_dialog_show_bottom()`
+(in [src/window/file_dialog.c](src/window/file_dialog.c)) pushes the real
+`WINDOW_FILE_DIALOG` with `data.bottom_screen` set, so its `draw_foreground`
+and `handle_input` early-return on the top screen (the city shows underneath via
+`window_draw_underlying_window`) while the window stack still reports a modal —
+pausing the city exactly like the desktop. The bottom screen
+(`n3ds_bottom_screen_show_file_dialog`) pushes that window when it opens and
+`fd_close` pops it via `window_file_dialog_close_bottom()` (guarded so a
+load/save that already switched windows is a no-op). Top-screen back/enter maps
+to the dialog's cancel.
+
+One trap this exposed: while the file-dialog window is on top, the engine's
+`window_draw_underlying_window` redraws the city behind it, which runs the
+city's `draw_background` → `sync_bottom_screen_city`. That saw the city as not
+current and called `n3ds_bottom_screen_hide_city()`, tearing the modal down on
+its first frame. `sync_bottom_screen_city` now skips the hide while
+`n3ds_bottom_screen_has_modal()` is true, so a paused city behind the modal
+keeps its state.
+
+**Remaining unification work.** This is the lifecycle/pause half of hijacking
+the flow. The bottom-screen file dialog still keeps its *own* copy of the
+dialog state and game logic (`fd_typed`, `fd_list`, `fd_ok`,
+`fd_chosen_filename`, `fd_select_row`, ...) parallel to
+`window/file_dialog.c`, which can drift from the desktop dialog. The follow-up
+is to make `window/file_dialog.c` the single owner of state and actions and
+have the bottom screen be a pure renderer + touch adapter that reads/calls the
+engine's dialog through a small public API — mirroring how the message dialog
+passes its data to the bottom screen and calls back into its button handlers.
+The top-menu dropdown intentionally does *not* pause (matching the desktop,
+where opening a top menu keeps the city running).
+
 ### Porting the city message popup
 
 What the city message popup turned out to be, and the constraints found while

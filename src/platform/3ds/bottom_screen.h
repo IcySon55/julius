@@ -28,6 +28,12 @@ void n3ds_bottom_screen_hide_city(void);
 void n3ds_bottom_screen_show_message_list(void);
 int n3ds_bottom_screen_show_file_dialog(int dialog_type);
 int n3ds_bottom_screen_city_active(void);
+// True while a bottom-screen modal (e.g. the load/save/delete file dialog) is
+// open. The city window's background sync uses this to avoid tearing the city
+// (and the modal) down when the modal is merely the top window over a paused
+// city: the underlying-window redraw would otherwise report the city as
+// inactive and hide it.
+int n3ds_bottom_screen_has_modal(void);
 // Requests a bottom-screen redraw when the city is showing. The city control
 // buttons reflect live game state (active construction, undo availability,
 // message counts) that can change from top-screen input, e.g. cancelling a

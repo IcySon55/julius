@@ -1182,6 +1182,10 @@ static void fd_close(void)
 {
     keyboard_stop_capture();
     file_dialog_visible = 0;
+    // Pop the WINDOW_FILE_DIALOG pushed when this dialog opened, so the city
+    // resumes ticking. Only pops if that window is still current (a load/save
+    // that already switched windows is a no-op here).
+    window_file_dialog_close_bottom();
     render_pending = 1;
 }
 
@@ -1795,6 +1799,12 @@ int n3ds_bottom_screen_show_file_dialog(int dialog_type)
         fd_opened_from_menu = 1;
     }
     file_dialog_visible = 1;
+    // Push the real WINDOW_FILE_DIALOG so the window stack knows a modal
+    // dialog is open and the city pauses behind this dialog (from the main
+    // menu there is no city to pause, but the stack stays consistent). The
+    // window draws nothing on the top screen; this dialog renders on the
+    // bottom screen. Paired with window_file_dialog_close_bottom() in fd_close.
+    window_file_dialog_show_bottom();
     render_pending = 1;
     return 1;
 }
@@ -1802,6 +1812,14 @@ int n3ds_bottom_screen_show_file_dialog(int dialog_type)
 int n3ds_bottom_screen_city_active(void)
 {
     return city_visible;
+}
+
+int n3ds_bottom_screen_has_modal(void)
+{
+    // The file dialog is the one bottom-screen modal that hides its city
+    // backdrop; the message/quit dialogs keep city_visible set and are handled
+    // separately, so only the file dialog needs to suppress the city hide.
+    return file_dialog_visible;
 }
 
 void n3ds_bottom_screen_refresh_city(void)

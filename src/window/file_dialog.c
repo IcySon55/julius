@@ -24,6 +24,9 @@
 #include "widget/input_box.h"
 #include "window/city.h"
 #include "window/editor/map.h"
+#ifdef __3DS__
+#include "platform/3ds/bottom_screen.h"
+#endif
 
 #include <string.h>
 
@@ -69,6 +72,14 @@ static struct {
     int focus_button_id;
     int double_click;
     const dir_listing *file_list;
+#ifdef __3DS__
+    // When set, this window is owned by the 3DS bottom screen: it still owns
+    // the window stack (so the city pauses, exactly like the desktop dialog),
+    // but the top screen draws nothing and the bottom screen renders + handles
+    // touch from this file_dialog.c's state via the window_file_dialog_*
+    // bottom-screen API below. See 3DS.md.
+    int bottom_screen;
+#endif
 
     file_type_data *file_data;
     uint8_t typed_name[FILE_NAME_MAX];
@@ -151,6 +162,13 @@ static void init(file_type type, file_dialog_type dialog_type)
 
 static void draw_foreground(void)
 {
+#ifdef __3DS__
+    // The bottom screen renders the dialog from this window's state; the top
+    // screen shows only the underlying city (window_draw_underlying_window).
+    if (data.bottom_screen) {
+        return;
+    }
+#endif
     graphics_in_dialog();
     uint8_t file[FILE_NAME_MAX];
 
@@ -203,6 +221,16 @@ static int should_scroll_to_typed_text(void)
 
 static void handle_input(const mouse *m, const hotkeys *h)
 {
+#ifdef __3DS__
+    // The bottom screen owns touch and the on-screen keyboard for this dialog;
+    // the top screen only needs to honour back/enter to dismiss it.
+    if (data.bottom_screen) {
+        if (input_go_back_requested(m, h) || h->enter_pressed) {
+            button_ok_cancel(0, 0);
+        }
+        return;
+    }
+#endif
     data.double_click = m->left.double_click;
 
     if (input_box_is_accepted(&file_name_input)) {
@@ -335,3 +363,37 @@ void window_file_dialog_show(file_type type, file_dialog_type dialog_type)
     init(type, dialog_type);
     window_show(&window);
 }
+
+#ifdef __3DS__
+void window_file_dialog_show_bottom(void)
+{
+    // Push the real WINDOW_FILE_DIALOG so the window stack knows a modal
+    // dialog is open: game_speed_get_elapsed_ticks() then returns no ticks and
+    // the city pauses behind the bottom-screen dialog, exactly like the
+    // desktop. The bottom screen (platform/3ds/bottom_screen.c) owns the
+    // dialog's appearance, list, and touch; this window contributes only its
+    // stack position and pause semantics, so the desktop init()/state are not
+    // run here (that would double-capture the keyboard and rescan the folder).
+    // draw_foreground/handle_input early-return because bottom_screen is set.
+    data.bottom_screen = 1;
+    window_type window = {
+        WINDOW_FILE_DIALOG,
+        window_draw_underlying_window,
+        draw_foreground,
+        handle_input
+    };
+    window_show(&window);
+}
+
+void window_file_dialog_close_bottom(void)
+{
+    // Called by the bottom screen when its dialog closes: pop the window so
+    // the city resumes. Only pop if this dialog's window is still current, so
+    // a close that races a load/save (which already changed the window) cannot
+    // pop an unrelated window.
+    if (data.bottom_screen && window_is(WINDOW_FILE_DIALOG)) {
+        data.bottom_screen = 0;
+        window_go_back();
+    }
+}
+#endif
