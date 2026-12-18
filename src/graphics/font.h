@@ -16,6 +16,10 @@ typedef enum {
     FONT_SMALL_PLAIN,
     FONT_NORMAL_GREEN,
     FONT_NORMAL_BROWN,
+    // A ~60%-scaled FONT_NORMAL_GREEN for the 3DS bottom screen, reusing the
+    // green glyph bitmaps but drawn and measured smaller so dialogs fit more
+    // lines and characters. Desktop ignores it; see font_definition.scale.
+    FONT_MEDIUM_GREEN,
     FONT_TYPES_MAX
 } font_t;
 
@@ -26,6 +30,11 @@ typedef struct {
     int space_width;
     int letter_spacing;
     int line_height;
+    // Glyph draw/measurement scale in percent (100 = unscaled). A scaled font
+    // reuses another font's glyph bitmaps but draws and measures them smaller;
+    // glyph advance and height are computed as base * scale_percent / 100.
+    // Only non-100 for fonts like FONT_MEDIUM_GREEN on the 3DS bottom screen.
+    int scale_percent;
 
     /**
     * Returns the height offset for the specified character

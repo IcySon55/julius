@@ -430,6 +430,33 @@ a render keep-alive if anything on screen can change without a touch; verify
 window-stack behaviour after close by re-opening a different menu afterwards,
 and re-entering the city from the main menu.
 
+### Scaled font for denser bottom-screen text
+
+`FONT_MEDIUM_GREEN` is a ~60%-scaled `FONT_NORMAL_GREEN` for fitting more text
+into bottom-screen dialogs. It reuses the green font's existing glyph bitmaps
+(no new assets): the `font_definition` points at the same `image_offset` (1072)
+as `FONT_NORMAL_GREEN` but carries a smaller `line_height` (7), `space_width`
+(4), and a `scale_percent` of 60.
+
+- `font_definition` gained a `scale_percent` field (100 for every existing
+  font, so desktop rendering is unchanged). Scaled size = base * scale / 100.
+- [src/graphics/image.c](src/graphics/image.c) `image_draw_letter` renders
+  `FONT_MEDIUM_GREEN` via a new `draw_scaled_letter` that nearest-neighbour
+  downsamples the glyph and paints it single-tone in the dark green (the normal
+  two-tone highlight pass would only muddy thin strokes at 60%). 3DS-only.
+- [src/graphics/text.c](src/graphics/text.c) scales glyph advance and height by
+  `scale_percent` when measuring and positioning, so layout matches the drawn
+  size. `text_draw_multiline` keeps its 11px line floor only for unscaled
+  fonts; a scaled font's compact `line_height` is honoured so more lines fit.
+
+To use it, pass `FONT_MEDIUM_GREEN` to the text-drawing calls in
+`platform/3ds/bottom_screen.c` and tune `line_height`/row heights. The scale
+factor is the single `60` in `draw_scaled_letter` and the `scale_percent` in
+the eight `DEFINITIONS_*` tables' `FONT_MEDIUM_GREEN` rows — adjust both (and
+the row `line_height`) together if a different density is wanted. Applying it
+across every bottom-screen dialog and re-tuning the panel/row geometry is the
+intended follow-up; it is a visual pass best done with the emulator in hand.
+
 ## Debugging and known caveats
 
 - Normal logs are available as `julius-log.txt` in the game data folder. The 3DS startup log includes detected screen dimensions, resource memory, SDL driver, and whether DSP firmware was found.

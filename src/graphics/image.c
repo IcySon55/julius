@@ -3,8 +3,43 @@
 #include "core/log.h"
 #include "graphics/graphics.h"
 #include "graphics/screen.h"
-
 #include <string.h>
+
+#ifdef __3DS__
+// FONT_MEDIUM_GREEN reuses FONT_NORMAL_GREEN's glyph bitmaps but draws them at
+// scale_percent (60%) so bottom-screen dialogs fit more text. The green font is
+// normally a two-tone (light highlight + dark stroke) 1:1 blit; at 60% the
+// highlight pass would only muddy the thin strokes, so the scaled glyph is
+// drawn single-tone in the dark green, nearest-neighbour sampled. Glyph source
+// pixels are 16-bit; COLOR_SG2_TRANSPARENT marks an unset (background) pixel.
+static void draw_scaled_letter(const image *img, const color_t *data, int x, int y)
+{
+    int scale = 60;
+    int out_w = img->width * scale / 100;
+    int out_h = img->height * scale / 100;
+    if (out_w < 1 || out_h < 1) {
+        return;
+    }
+    const clip_info *clip = graphics_get_clip_info(x, y, out_w, out_h);
+    if (!clip->is_visible) {
+        return;
+    }
+    int x_max = out_w - clip->clipped_pixels_right;
+    int y_max = out_h - clip->clipped_pixels_bottom;
+    for (int oy = clip->clipped_pixels_top; oy < y_max; oy++) {
+        // Nearest-neighbour source row for this output row.
+        int sy = oy * img->height / out_h;
+        const color_t *row = data + sy * img->width;
+        color_t *dst = graphics_get_pixel(x + clip->clipped_pixels_left, y + oy);
+        for (int ox = clip->clipped_pixels_left; ox < x_max; ox++, dst++) {
+            int sx = ox * img->width / out_w;
+            if (row[sx] != COLOR_SG2_TRANSPARENT) {
+                *dst = 0x180800;
+            }
+        }
+    }
+}
+#endif
 
 #define FOOTPRINT_WIDTH 58
 #define FOOTPRINT_HEIGHT 30
@@ -678,6 +713,13 @@ void image_draw_letter(font_t font, int letter_id, int x, int y, color_t color)
     if (!data) {
         return;
     }
+#ifdef __3DS__
+    if (font == FONT_MEDIUM_GREEN) {
+        // Scale FONT_NORMAL_GREEN's glyph down; see draw_scaled_letter.
+        draw_scaled_letter(img, data, x, y);
+        return;
+    }
+#endif
     if (letter_id >= IMAGE_FONT_MULTIBYTE_OFFSET) {
         draw_multibyte_letter(font, img, data, x, y, color);
         return;

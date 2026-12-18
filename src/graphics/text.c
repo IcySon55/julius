@@ -12,6 +12,25 @@
 #define ELLIPSIS_LENGTH 4
 #define NUMBER_BUFFER_LENGTH 100
 
+// A font_definition's scale_percent (100 = unscaled). Fonts like FONT_MEDIUM_GREEN
+// reuse another font's glyph bitmaps but draw and measure them smaller; the
+// text pipeline must advance and place glyphs by the scaled size, not the raw
+// bitmap size. Scaled size = base * scale_percent / 100.
+static int font_scale(const font_definition *def)
+{
+    return def->scale_percent > 0 ? def->scale_percent : 100;
+}
+
+static int font_scaled_width(const font_definition *def, int width)
+{
+    return width * font_scale(def) / 100;
+}
+
+static int font_scaled_height(const font_definition *def, int height)
+{
+    return height * font_scale(def) / 100;
+}
+
 static uint8_t tmp_line[200];
 
 static struct {
@@ -98,7 +117,8 @@ int text_get_width(const uint8_t *str, font_t font)
         } else {
             int letter_id = font_letter_id(def, str, &num_bytes);
             if (letter_id >= 0) {
-                width += def->letter_spacing + image_letter(letter_id)->width;
+                width += def->letter_spacing +
+                    font_scaled_width(def, image_letter(letter_id)->width);
             }
         }
         str += num_bytes;
@@ -115,7 +135,8 @@ static int get_letter_width(const uint8_t *str, const font_definition *def, int 
     }
     int letter_id = font_letter_id(def, str, num_bytes);
     if (letter_id >= 0) {
-        return def->letter_spacing + image_letter(letter_id)->width;
+        return def->letter_spacing +
+            font_scaled_width(def, image_letter(letter_id)->width);
     } else {
         return 0;
     }
@@ -178,7 +199,8 @@ void text_ellipsize(uint8_t *str, font_t font, int requested_width)
         } else {
             int letter_id = font_letter_id(def, str, &num_bytes);
             if (letter_id >= 0) {
-                width += def->letter_spacing + image_letter(letter_id)->width;
+                width += def->letter_spacing +
+                    font_scaled_width(def, image_letter(letter_id)->width);
             }
         }
         if (ellipsis_width + width <= requested_width) {
@@ -217,7 +239,7 @@ static int get_word_width(const uint8_t *str, font_t font, int *out_num_chars)
             // normal char
             int letter_id = font_letter_id(def, str, &num_bytes);
             if (letter_id >= 0) {
-                width += image_letter(letter_id)->width + def->letter_spacing;
+                width += font_scaled_width(def, image_letter(letter_id)->width) + def->letter_spacing;
             }
             word_char_seen = 1;
             if (num_bytes > 1) {
@@ -270,9 +292,10 @@ int text_draw(const uint8_t *str, int x, int y, font_t font, color_t color)
                 width = def->space_width;
             } else {
                 const image *img = image_letter(letter_id);
-                int height = def->image_y_offset(*str, img->height, def->line_height);
+                int height = def->image_y_offset(*str,
+                    font_scaled_height(def, img->height), def->line_height);
                 image_draw_letter(def->font, letter_id, current_x, y - height, color);
-                width = def->letter_spacing + img->width;
+                width = def->letter_spacing + font_scaled_width(def, img->width);
             }
             if (input_cursor.capture && input_cursor.position == input_cursor.cursor_position) {
                 if (!input_cursor.seen) {
@@ -443,8 +466,12 @@ void text_draw_number_centered_colored(
 
 int text_draw_multiline(const uint8_t *str, int x_offset, int y_offset, int box_width, font_t font, uint32_t color)
 {
-    int line_height = font_definition_for(font)->line_height;
-    if (line_height < 11) {
+    const font_definition *def = font_definition_for(font);
+    int line_height = def->line_height;
+    // The 11px floor keeps ordinary small fonts from drawing cramped lines. A
+    // scaled font (FONT_MEDIUM_GREEN on the 3DS bottom screen) is deliberately
+    // compact to fit more lines, so honour its line_height as-is.
+    if (line_height < 11 && font_scale(def) >= 100) {
         line_height = 11;
     }
     int has_more_characters = 1;

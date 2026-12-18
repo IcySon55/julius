@@ -135,107 +135,115 @@ static const int CHAR_TO_FONT_IMAGE_GREEK[] = {
 };
 
 static const font_definition DEFINITIONS_DEFAULT[] = {
-    {FONT_NORMAL_PLAIN,   0, 0, 6, 1, 11, image_y_offset_default},
-    {FONT_NORMAL_BLACK, 134, 0, 6, 0, 11, image_y_offset_default},
-    {FONT_NORMAL_WHITE, 268, 0, 6, 0, 11, image_y_offset_default},
-    {FONT_NORMAL_RED,   402, 0, 6, 0, 11, image_y_offset_default},
-    {FONT_LARGE_PLAIN,  536, 0, 8, 1, 23, image_y_offset_default},
-    {FONT_LARGE_BLACK,  670, 0, 8, 0, 23, image_y_offset_default},
-    {FONT_LARGE_BROWN,  804, 0, 8, 0, 24, image_y_offset_default},
-    {FONT_SMALL_PLAIN,  938, 0, 4, 1, 9, image_y_offset_default},
-    {FONT_NORMAL_GREEN,1072, 0, 6, 0, 11, image_y_offset_default},
-    {FONT_NORMAL_BROWN, 1206, 0, 6, 0, 11, image_y_offset_default}
+    {FONT_NORMAL_PLAIN,   0, 0, 6, 1, 11, 100, image_y_offset_default},
+    {FONT_NORMAL_BLACK, 134, 0, 6, 0, 11, 100, image_y_offset_default},
+    {FONT_NORMAL_WHITE, 268, 0, 6, 0, 11, 100, image_y_offset_default},
+    {FONT_NORMAL_RED,   402, 0, 6, 0, 11, 100, image_y_offset_default},
+    {FONT_LARGE_PLAIN,  536, 0, 8, 1, 23, 100, image_y_offset_default},
+    {FONT_LARGE_BLACK,  670, 0, 8, 0, 23, 100, image_y_offset_default},
+    {FONT_LARGE_BROWN,  804, 0, 8, 0, 24, 100, image_y_offset_default},
+    {FONT_SMALL_PLAIN,  938, 0, 4, 1, 9, 100, image_y_offset_default},
+    {FONT_NORMAL_GREEN,1072, 0, 6, 0, 11, 100, image_y_offset_default},
+    {FONT_NORMAL_BROWN, 1206, 0, 6, 0, 11, 100, image_y_offset_default},
+    {FONT_MEDIUM_GREEN, 1072, 0, 4, 0, 7, 60, image_y_offset_default}
 };
 
 static const font_definition DEFINITIONS_EASTERN[] = {
-    {FONT_NORMAL_PLAIN,   0, 0, 6, 1, 11, image_y_offset_eastern},
-    {FONT_NORMAL_BLACK, 134, 0, 6, 0, 11, image_y_offset_eastern},
-    {FONT_NORMAL_WHITE, 268, 0, 6, 0, 11, image_y_offset_eastern},
-    {FONT_NORMAL_RED,   402, 0, 6, 0, 11, image_y_offset_eastern},
-    {FONT_LARGE_PLAIN,  536, 0, 8, 1, 23, image_y_offset_eastern},
-    {FONT_LARGE_BLACK,  670, 0, 8, 0, 23, image_y_offset_eastern},
-    {FONT_LARGE_BROWN,  804, 0, 8, 0, 24, image_y_offset_eastern},
-    {FONT_SMALL_PLAIN,  938, 0, 4, 1, 9, image_y_offset_eastern},
-    {FONT_NORMAL_GREEN,1072, 0, 6, 0, 11, image_y_offset_eastern},
-    {FONT_NORMAL_BROWN, 1206, 0, 6, 0, 11, image_y_offset_eastern}
+    {FONT_NORMAL_PLAIN,   0, 0, 6, 1, 11, 100, image_y_offset_eastern},
+    {FONT_NORMAL_BLACK, 134, 0, 6, 0, 11, 100, image_y_offset_eastern},
+    {FONT_NORMAL_WHITE, 268, 0, 6, 0, 11, 100, image_y_offset_eastern},
+    {FONT_NORMAL_RED,   402, 0, 6, 0, 11, 100, image_y_offset_eastern},
+    {FONT_LARGE_PLAIN,  536, 0, 8, 1, 23, 100, image_y_offset_eastern},
+    {FONT_LARGE_BLACK,  670, 0, 8, 0, 23, 100, image_y_offset_eastern},
+    {FONT_LARGE_BROWN,  804, 0, 8, 0, 24, 100, image_y_offset_eastern},
+    {FONT_SMALL_PLAIN,  938, 0, 4, 1, 9, 100, image_y_offset_eastern},
+    {FONT_NORMAL_GREEN,1072, 0, 6, 0, 11, 100, image_y_offset_eastern},
+    {FONT_NORMAL_BROWN, 1206, 0, 6, 0, 11, 100, image_y_offset_eastern},
+    {FONT_MEDIUM_GREEN, 1072, 0, 4, 0, 7, 60, image_y_offset_eastern}
 };
 
 static const font_definition DEFINITIONS_CYRILLIC[] = {
-    {FONT_NORMAL_PLAIN,   0, 0, 6, 1, 11, image_y_offset_cyrillic_normal_small_plain},
-    {FONT_NORMAL_BLACK, 158, 0, 6, 0, 11, image_y_offset_cyrillic_normal_colored},
-    {FONT_NORMAL_WHITE, 316, 0, 6, 0, 11, image_y_offset_cyrillic_normal_colored},
-    {FONT_NORMAL_RED,   474, 0, 6, 0, 11, image_y_offset_cyrillic_normal_colored},
-    {FONT_LARGE_PLAIN,  632, 0, 8, 1, 23, image_y_offset_cyrillic_large_plain},
-    {FONT_LARGE_BLACK,  790, 0, 8, 0, 23, image_y_offset_cyrillic_large_black},
-    {FONT_LARGE_BROWN,  948, 0, 8, 0, 24, image_y_offset_cyrillic_large_brown},
-    {FONT_SMALL_PLAIN, 1106, 0, 4, 1, 9, image_y_offset_cyrillic_normal_small_plain},
-    {FONT_NORMAL_GREEN, 1264, 0, 6, 0, 11, image_y_offset_cyrillic_normal_colored},
-    {FONT_NORMAL_BROWN, 1422, 0, 6, 0, 11, image_y_offset_cyrillic_normal_brown}
+    {FONT_NORMAL_PLAIN,   0, 0, 6, 1, 11, 100, image_y_offset_cyrillic_normal_small_plain},
+    {FONT_NORMAL_BLACK, 158, 0, 6, 0, 11, 100, image_y_offset_cyrillic_normal_colored},
+    {FONT_NORMAL_WHITE, 316, 0, 6, 0, 11, 100, image_y_offset_cyrillic_normal_colored},
+    {FONT_NORMAL_RED,   474, 0, 6, 0, 11, 100, image_y_offset_cyrillic_normal_colored},
+    {FONT_LARGE_PLAIN,  632, 0, 8, 1, 23, 100, image_y_offset_cyrillic_large_plain},
+    {FONT_LARGE_BLACK,  790, 0, 8, 0, 23, 100, image_y_offset_cyrillic_large_black},
+    {FONT_LARGE_BROWN,  948, 0, 8, 0, 24, 100, image_y_offset_cyrillic_large_brown},
+    {FONT_SMALL_PLAIN, 1106, 0, 4, 1, 9, 100, image_y_offset_cyrillic_normal_small_plain},
+    {FONT_NORMAL_GREEN, 1264, 0, 6, 0, 11, 100, image_y_offset_cyrillic_normal_colored},
+    {FONT_NORMAL_BROWN, 1422, 0, 6, 0, 11, 100, image_y_offset_cyrillic_normal_brown},
+    {FONT_MEDIUM_GREEN, 1264, 0, 4, 0, 7, 60, image_y_offset_cyrillic_normal_colored}
 };
 
 static const font_definition DEFINITIONS_GREEK[] = {
-    {FONT_NORMAL_PLAIN,   0, 0, 6, 1, 11, image_y_offset_greek},
-    {FONT_NORMAL_BLACK, 149, 0, 6, 0, 11, image_y_offset_greek},
-    {FONT_NORMAL_WHITE, 298, 0, 6, 0, 11, image_y_offset_greek},
-    {FONT_NORMAL_RED,   447, 0, 6, 0, 11, image_y_offset_greek},
-    {FONT_LARGE_PLAIN,  596, 0, 8, 1, 23, image_y_offset_greek},
-    {FONT_LARGE_BLACK,  745, 0, 8, 0, 23, image_y_offset_greek},
-    {FONT_LARGE_BROWN,  894, 0, 8, 0, 24, image_y_offset_greek},
-    {FONT_SMALL_PLAIN, 1043, 0, 4, 1, 9, image_y_offset_greek},
-    {FONT_NORMAL_GREEN, 1192, 0, 6, 0, 11, image_y_offset_greek},
-    {FONT_NORMAL_BROWN, 1341, 0, 6, 0, 11, image_y_offset_greek}
+    {FONT_NORMAL_PLAIN,   0, 0, 6, 1, 11, 100, image_y_offset_greek},
+    {FONT_NORMAL_BLACK, 149, 0, 6, 0, 11, 100, image_y_offset_greek},
+    {FONT_NORMAL_WHITE, 298, 0, 6, 0, 11, 100, image_y_offset_greek},
+    {FONT_NORMAL_RED,   447, 0, 6, 0, 11, 100, image_y_offset_greek},
+    {FONT_LARGE_PLAIN,  596, 0, 8, 1, 23, 100, image_y_offset_greek},
+    {FONT_LARGE_BLACK,  745, 0, 8, 0, 23, 100, image_y_offset_greek},
+    {FONT_LARGE_BROWN,  894, 0, 8, 0, 24, 100, image_y_offset_greek},
+    {FONT_SMALL_PLAIN, 1043, 0, 4, 1, 9, 100, image_y_offset_greek},
+    {FONT_NORMAL_GREEN, 1192, 0, 6, 0, 11, 100, image_y_offset_greek},
+    {FONT_NORMAL_BROWN, 1341, 0, 6, 0, 11, 100, image_y_offset_greek},
+    {FONT_MEDIUM_GREEN, 1192, 0, 4, 0, 7, 60, image_y_offset_greek}
 };
 
 static const font_definition DEFINITIONS_TRADITIONAL_CHINESE[] = {
-    {FONT_NORMAL_PLAIN, 0, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS, 6, 1, 15, image_y_offset_chinese},
-    {FONT_NORMAL_BLACK, 134, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS, 6, 0, 15, image_y_offset_chinese},
-    {FONT_NORMAL_WHITE, 268, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS, 6, 0, 15, image_y_offset_chinese},
-    {FONT_NORMAL_RED, 402, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS, 6, 0, 15, image_y_offset_chinese},
-    {FONT_LARGE_PLAIN, 536, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS * 2, 8, 1, 23, image_y_offset_chinese},
-    {FONT_LARGE_BLACK, 670, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS * 2, 8, 0, 23, image_y_offset_chinese},
-    {FONT_LARGE_BROWN, 804, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS * 2, 8, 0, 24, image_y_offset_chinese},
-    {FONT_SMALL_PLAIN, 938, 0, 4, 1, 9, image_y_offset_chinese},
-    {FONT_NORMAL_GREEN, 1072, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS, 6, 0, 15, image_y_offset_chinese},
-    {FONT_NORMAL_BROWN, 1206, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS, 6, 0, 15, image_y_offset_chinese}
+    {FONT_NORMAL_PLAIN, 0, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS, 6, 1, 15, 100, image_y_offset_chinese},
+    {FONT_NORMAL_BLACK, 134, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS, 6, 0, 15, 100, image_y_offset_chinese},
+    {FONT_NORMAL_WHITE, 268, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS, 6, 0, 15, 100, image_y_offset_chinese},
+    {FONT_NORMAL_RED, 402, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS, 6, 0, 15, 100, image_y_offset_chinese},
+    {FONT_LARGE_PLAIN, 536, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS * 2, 8, 1, 23, 100, image_y_offset_chinese},
+    {FONT_LARGE_BLACK, 670, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS * 2, 8, 0, 23, 100, image_y_offset_chinese},
+    {FONT_LARGE_BROWN, 804, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS * 2, 8, 0, 24, 100, image_y_offset_chinese},
+    {FONT_SMALL_PLAIN, 938, 0, 4, 1, 9, 100, image_y_offset_chinese},
+    {FONT_NORMAL_GREEN, 1072, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS, 6, 0, 15, 100, image_y_offset_chinese},
+    {FONT_NORMAL_BROWN, 1206, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS, 6, 0, 15, 100, image_y_offset_chinese},
+    {FONT_MEDIUM_GREEN, 1072, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS, 4, 0, 7, 60, image_y_offset_chinese}
 };
 
 static const font_definition DEFINITIONS_SIMPLIFIED_CHINESE[] = {
-    {FONT_NORMAL_PLAIN, 0, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS, 6, 1, 15, image_y_offset_chinese},
-    {FONT_NORMAL_BLACK, 134, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS, 6, 0, 15, image_y_offset_chinese},
-    {FONT_NORMAL_WHITE, 268, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS, 6, 0, 15, image_y_offset_chinese},
-    {FONT_NORMAL_RED, 402, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS, 6, 0, 15, image_y_offset_chinese},
-    {FONT_LARGE_PLAIN, 536, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS * 2, 8, 1, 23, image_y_offset_chinese},
-    {FONT_LARGE_BLACK, 670, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS * 2, 8, 0, 23, image_y_offset_chinese},
-    {FONT_LARGE_BROWN, 804, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS * 2, 8, 0, 24, image_y_offset_chinese},
-    {FONT_SMALL_PLAIN, 938, 0, 4, 1, 9, image_y_offset_none},
-    {FONT_NORMAL_GREEN, 1072, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS, 6, 0, 15, image_y_offset_chinese},
-    {FONT_NORMAL_BROWN, 1206, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS, 6, 0, 15, image_y_offset_chinese}
+    {FONT_NORMAL_PLAIN, 0, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS, 6, 1, 15, 100, image_y_offset_chinese},
+    {FONT_NORMAL_BLACK, 134, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS, 6, 0, 15, 100, image_y_offset_chinese},
+    {FONT_NORMAL_WHITE, 268, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS, 6, 0, 15, 100, image_y_offset_chinese},
+    {FONT_NORMAL_RED, 402, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS, 6, 0, 15, 100, image_y_offset_chinese},
+    {FONT_LARGE_PLAIN, 536, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS * 2, 8, 1, 23, 100, image_y_offset_chinese},
+    {FONT_LARGE_BLACK, 670, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS * 2, 8, 0, 23, 100, image_y_offset_chinese},
+    {FONT_LARGE_BROWN, 804, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS * 2, 8, 0, 24, 100, image_y_offset_chinese},
+    {FONT_SMALL_PLAIN, 938, 0, 4, 1, 9, 100, image_y_offset_none},
+    {FONT_NORMAL_GREEN, 1072, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS, 6, 0, 15, 100, image_y_offset_chinese},
+    {FONT_NORMAL_BROWN, 1206, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS, 6, 0, 15, 100, image_y_offset_chinese},
+    {FONT_MEDIUM_GREEN, 1072, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS, 4, 0, 7, 60, image_y_offset_chinese}
 };
 
 static const font_definition DEFINITIONS_KOREAN[] = {
-    {FONT_NORMAL_PLAIN, 0, IMAGE_FONT_MULTIBYTE_KOREAN_MAX_CHARS * 1, 6, 1, 15, image_y_offset_korean},
-    {FONT_NORMAL_BLACK, 134, 0, 6, 0, 11, image_y_offset_korean},
-    {FONT_NORMAL_WHITE, 268, 0, 6, 0, 11, image_y_offset_korean},
-    {FONT_NORMAL_RED, 402, 0, 6, 0, 11, image_y_offset_korean},
-    {FONT_LARGE_PLAIN, 536, IMAGE_FONT_MULTIBYTE_KOREAN_MAX_CHARS * 2, 8, 1, 23, image_y_offset_korean},
-    {FONT_LARGE_BLACK, 670, IMAGE_FONT_MULTIBYTE_KOREAN_MAX_CHARS * 2, 8, 0, 23, image_y_offset_korean},
-    {FONT_LARGE_BROWN, 804, IMAGE_FONT_MULTIBYTE_KOREAN_MAX_CHARS * 2, 8, 0, 24, image_y_offset_korean},
-    {FONT_SMALL_PLAIN, 938, 0, 4, 1, 9, image_y_offset_korean},
-    {FONT_NORMAL_GREEN, 1072, 0, 6, 0, 11, image_y_offset_korean},
-    {FONT_NORMAL_BROWN, 1206, 0, 6, 0, 11, image_y_offset_korean}
+    {FONT_NORMAL_PLAIN, 0, IMAGE_FONT_MULTIBYTE_KOREAN_MAX_CHARS * 1, 6, 1, 15, 100, image_y_offset_korean},
+    {FONT_NORMAL_BLACK, 134, 0, 6, 0, 11, 100, image_y_offset_korean},
+    {FONT_NORMAL_WHITE, 268, 0, 6, 0, 11, 100, image_y_offset_korean},
+    {FONT_NORMAL_RED, 402, 0, 6, 0, 11, 100, image_y_offset_korean},
+    {FONT_LARGE_PLAIN, 536, IMAGE_FONT_MULTIBYTE_KOREAN_MAX_CHARS * 2, 8, 1, 23, 100, image_y_offset_korean},
+    {FONT_LARGE_BLACK, 670, IMAGE_FONT_MULTIBYTE_KOREAN_MAX_CHARS * 2, 8, 0, 23, 100, image_y_offset_korean},
+    {FONT_LARGE_BROWN, 804, IMAGE_FONT_MULTIBYTE_KOREAN_MAX_CHARS * 2, 8, 0, 24, 100, image_y_offset_korean},
+    {FONT_SMALL_PLAIN, 938, 0, 4, 1, 9, 100, image_y_offset_korean},
+    {FONT_NORMAL_GREEN, 1072, 0, 6, 0, 11, 100, image_y_offset_korean},
+    {FONT_NORMAL_BROWN, 1206, 0, 6, 0, 11, 100, image_y_offset_korean},
+    {FONT_MEDIUM_GREEN, 1072, 0, 4, 0, 7, 60, image_y_offset_korean}
 };
 
 static const font_definition DEFINITIONS_JAPANESE[] = {
-    {FONT_NORMAL_PLAIN, 0, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS * 1, 6, 0, 15, image_y_offset_japanese},
-    {FONT_NORMAL_BLACK, 134, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS, 6, 0, 11, image_y_offset_japanese},
-    {FONT_NORMAL_WHITE, 268, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS, 6, 0, 11, image_y_offset_japanese},
-    {FONT_NORMAL_RED, 402, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS, 6, 0, 11, image_y_offset_japanese},
-    {FONT_LARGE_PLAIN, 536, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS * 2, 8, 1, 23, image_y_offset_japanese},
-    {FONT_LARGE_BLACK, 670, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS * 2, 8, 0, 23, image_y_offset_japanese},
-    {FONT_LARGE_BROWN, 804, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS * 2, 8, 0, 24, image_y_offset_japanese},
-    {FONT_SMALL_PLAIN, 938, 0, 4, 1, 9, image_y_offset_japanese},
-    {FONT_NORMAL_GREEN, 1072, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS, 6, 0, 11, image_y_offset_japanese},
-    {FONT_NORMAL_BROWN, 1206, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS, 6, 0, 11, image_y_offset_japanese}
+    {FONT_NORMAL_PLAIN, 0, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS * 1, 6, 0, 15, 100, image_y_offset_japanese},
+    {FONT_NORMAL_BLACK, 134, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS, 6, 0, 11, 100, image_y_offset_japanese},
+    {FONT_NORMAL_WHITE, 268, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS, 6, 0, 11, 100, image_y_offset_japanese},
+    {FONT_NORMAL_RED, 402, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS, 6, 0, 11, 100, image_y_offset_japanese},
+    {FONT_LARGE_PLAIN, 536, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS * 2, 8, 1, 23, 100, image_y_offset_japanese},
+    {FONT_LARGE_BLACK, 670, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS * 2, 8, 0, 23, 100, image_y_offset_japanese},
+    {FONT_LARGE_BROWN, 804, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS * 2, 8, 0, 24, 100, image_y_offset_japanese},
+    {FONT_SMALL_PLAIN, 938, 0, 4, 1, 9, 100, image_y_offset_japanese},
+    {FONT_NORMAL_GREEN, 1072, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS, 6, 0, 11, 100, image_y_offset_japanese},
+    {FONT_NORMAL_BROWN, 1206, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS, 6, 0, 11, 100, image_y_offset_japanese},
+    {FONT_MEDIUM_GREEN, 1072, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS, 4, 0, 7, 60, image_y_offset_japanese}
 };
 
 enum {
