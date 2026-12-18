@@ -296,10 +296,16 @@ problem jump, if ever added) clears the flag first, because on desktop those
 close every dialog — the advisor window's back handler calls
 `window_city_show()` directly, so the player always lands back on the city.
 
-**Video is deliberately not ported.** `data.show_video` is left alone, so a
-popup with a video still plays it on the top screen and only the no-video case
-falls through to the bottom panel. The two overlap while a video plays: the
-video is not shown on the bottom screen. Resolving that is open work.
+**Video is not played for message popups on the 3DS.** The dialog renders on
+the bottom screen, whose draw path returns before `video_draw`, so a clip would
+never be shown — yet `video_start()` still read and decoded the whole `.smk`
+from the SD card and installed a custom music player for the clip's audio,
+freezing the game for several seconds (audio thread kept running, then the tick
+backlog caught up) the first time such a message posted. `init()` in
+`window/message_dialog.c` now forces `data.show_video = 0` on `__3DS__`, and
+`has_video()` in `city/message.c` returns 0 there so the normal message sound
+plays instead of the clip's audio. Mission intro/victory video is a separate
+path and is unchanged.
 
 **Lesson for the next port:** the reference layout matters more than the
 chrome. Reusing an existing dialog's look is faster but silently changes the
@@ -359,6 +365,6 @@ and re-entering the city from the main menu.
 - A prior Rosalina debugging attempt attached to a suspended background process and froze the console. For live debugging, use Rosalina's “Force-debug next application at launch” with a fresh launch; do not attach to an already-suspended background instance.
 - Azahar 2127.1.1 did not correctly composite the 800-pixel wide framebuffer; this was addressed upstream in azahar-emu/azahar#2976. Azahar 2128.0-alpha1 was used for subsequent emulator checks. Azahar pauses rendering when unfocused and does not accept the synthetic input used in earlier tests, so foreground it before evaluating frame pacing or controls.
 - The remaining user-reported issue is cursor smoothness. The dead-zone fix is confirmed working on hardware; no current frame-rate measurement has established whether the remaining roughness comes from dropped frames, input sampling, or cursor acceleration.
-- The city message popup port has not been checked on hardware or in the emulator. Its layout was reasoned from the message-list constants rather than seen rendered, so verify the button positions and the date line against the HUD mockup. Open items on that dialog: the no-advisor case is inert (see the porting section), and message video still plays on the top screen while the bottom panel shows the text.
+- The city message popup port has not been checked on hardware or in the emulator. Its layout was reasoned from the message-list constants rather than seen rendered, so verify the button positions and the date line against the HUD mockup. Open item on that dialog: the no-advisor case is inert (see the porting section). Message-popover video is intentionally not started on the 3DS (it never drew, and `video_start` stalled the game), so those messages play their normal sound instead.
 - The time-limit/survival readout (`draw_time_left()` in `window/city.c`) sits flush at the top of the 3DS top screen (label y=0) because there is no top-menu bar there; desktop keeps it at y=25.
 - Sunken panels drawn below y=0 content: a panel only gets its bottom bevel row when it is 2+ blocks tall (`inner_panel_draw` renders the bottom band on the last row, and 1-block panels render only the top). Keep name fields and similar inputs at 2 blocks like the desktop input box.

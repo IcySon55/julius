@@ -125,6 +125,15 @@ static void init(int text_id, void (*background_callback)(void))
     rich_text_reset(0);
     data.text_id = text_id;
     data.background_callback = background_callback;
+#ifdef __3DS__
+    // The message dialog renders on the bottom screen, whose draw path returns
+    // before ever calling video_draw, so a popup's .smk is never shown. Still,
+    // video_start() reads and decodes the whole clip from the SD card (stalling
+    // the game for seconds) and installs a custom music player for the clip's
+    // audio. Skip video entirely on the 3DS; the popup's own message sound is
+    // played instead by city_message's play_sound path (see city/message.c).
+    data.show_video = 0;
+#else
     const lang_message *msg = lang_get_message(text_id);
     if (player_message.use_popup != 1) {
         data.show_video = 0;
@@ -136,6 +145,7 @@ static void init(int text_id, void (*background_callback)(void))
     if (data.show_video) {
         video_init(1);
     }
+#endif
 }
 
 static int resource_image(int resource)

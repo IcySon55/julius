@@ -106,6 +106,12 @@ static int new_message_id(void)
 
 static int has_video(int text_id)
 {
+#ifdef __3DS__
+    // The 3DS never plays message-popup video (the bottom-screen dialog does
+    // not draw it, and video_start would stall on the SD read), so the normal
+    // message sound plays for these messages instead of the clip's audio.
+    return 0;
+#else
     const lang_message *msg = lang_get_message(text_id);
     if (!msg->video.text) {
         return 0;
@@ -113,6 +119,7 @@ static int has_video(int text_id)
     char video_file[FILE_NAME_MAX];
     encoding_to_utf8(msg->video.text, video_file, FILE_NAME_MAX, 0);
     return file_exists(video_file, MAY_BE_LOCALIZED);
+#endif
 }
 
 static void enqueue_message(int sequence)
