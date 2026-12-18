@@ -7,20 +7,20 @@
 
 #ifdef __3DS__
 // FONT_MEDIUM_GREEN reuses FONT_NORMAL_GREEN's glyph bitmaps but draws them at
-// scale_percent (60%) so bottom-screen dialogs fit more text. The green font is
-// normally a two-tone (light highlight + dark stroke) 1:1 blit; at 60% the
-// highlight pass would only muddy the thin strokes, so the scaled glyph is
-// drawn single-tone in the dark green, nearest-neighbour sampled. Glyph source
-// pixels are 16-bit; COLOR_SG2_TRANSPARENT marks an unset (background) pixel.
-static void draw_scaled_letter(const image *img, const color_t *data, int x, int y)
+// scale_percent (60%) so bottom-screen dialogs fit more text. Like the normal
+// green font it is two-tone: a light highlight offset down-right, then the dark
+// stroke on top. Glyph source pixels are colour_t; COLOR_SG2_TRANSPARENT marks
+// an unset (background) pixel. Nearest-neighbour sampled.
+#define MEDIUM_GREEN_SCALE 60
+#define MEDIUM_GREEN_DARK 0x180800
+#define MEDIUM_GREEN_LIGHT 0xe7cfad
+
+// One nearest-neighbour downsampled pass of the glyph, painting every set pixel
+// with fill at (draw_x, draw_y), clipped to the (out_w, out_h) glyph box.
+static void draw_scaled_letter_pass(const image *img, const color_t *data,
+    int out_w, int out_h, int draw_x, int draw_y, color_t fill)
 {
-    int scale = 60;
-    int out_w = img->width * scale / 100;
-    int out_h = img->height * scale / 100;
-    if (out_w < 1 || out_h < 1) {
-        return;
-    }
-    const clip_info *clip = graphics_get_clip_info(x, y, out_w, out_h);
+    const clip_info *clip = graphics_get_clip_info(draw_x, draw_y, out_w, out_h);
     if (!clip->is_visible) {
         return;
     }
@@ -30,14 +30,27 @@ static void draw_scaled_letter(const image *img, const color_t *data, int x, int
         // Nearest-neighbour source row for this output row.
         int sy = oy * img->height / out_h;
         const color_t *row = data + sy * img->width;
-        color_t *dst = graphics_get_pixel(x + clip->clipped_pixels_left, y + oy);
+        color_t *dst = graphics_get_pixel(draw_x + clip->clipped_pixels_left, draw_y + oy);
         for (int ox = clip->clipped_pixels_left; ox < x_max; ox++, dst++) {
             int sx = ox * img->width / out_w;
             if (row[sx] != COLOR_SG2_TRANSPARENT) {
-                *dst = 0x180800;
+                *dst = fill;
             }
         }
     }
+}
+
+static void draw_scaled_letter(const image *img, const color_t *data, int x, int y)
+{
+    int out_w = img->width * MEDIUM_GREEN_SCALE / 100;
+    int out_h = img->height * MEDIUM_GREEN_SCALE / 100;
+    if (out_w < 1 || out_h < 1) {
+        return;
+    }
+    // Two-tone: light highlight offset down-right, then the dark stroke on top,
+    // matching FONT_NORMAL_GREEN's 1:1 rendering.
+    draw_scaled_letter_pass(img, data, out_w, out_h, x + 1, y + 1, MEDIUM_GREEN_LIGHT);
+    draw_scaled_letter_pass(img, data, out_w, out_h, x, y, MEDIUM_GREEN_DARK);
 }
 #endif
 

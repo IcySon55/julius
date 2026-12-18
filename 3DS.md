@@ -451,11 +451,22 @@ as `FONT_NORMAL_GREEN` but carries a smaller `line_height` (7), `space_width`
 
 To use it, pass `FONT_MEDIUM_GREEN` to the text-drawing calls in
 `platform/3ds/bottom_screen.c` and tune `line_height`/row heights. The scale
-factor is the single `60` in `draw_scaled_letter` and the `scale_percent` in
-the eight `DEFINITIONS_*` tables' `FONT_MEDIUM_GREEN` rows — adjust both (and
-the row `line_height`) together if a different density is wanted. Applying it
-across every bottom-screen dialog and re-tuning the panel/row geometry is the
-intended follow-up; it is a visual pass best done with the emulator in hand.
+factor is `MEDIUM_GREEN_SCALE` in [src/graphics/image.c](src/graphics/image.c)
+and the `scale_percent` in the eight `DEFINITIONS_*` tables' `FONT_MEDIUM_GREEN`
+rows — adjust both (and the row `line_height`) together if a different density
+is wanted. It is two-tone (light `0xe7cfad` highlight offset +1,+1 under the
+dark `0x180800` stroke), matching `FONT_NORMAL_GREEN`; fall back to single-tone
+if 60% two-tone proves illegible.
+
+**Rollout status.** The font is fixed green and untinted, so it only fits
+green, untinted text — not the white/red-tinted message-list rows or the
+black/white dialog bodies (those would need medium black/white/red variants
+first). First application: the **file dialog list** now uses `FONT_MEDIUM_GREEN`
+rows (`FD_ROW_H` 11, `FD_ROWS` 11, decoupled from the 8-block `FD_PANEL_BLOCKS`
+sunken panel), gaining ~3 rows per panel. The focused row is still
+`FONT_NORMAL_WHITE` (full size) as a highlight, since there is no scaled white.
+Converting the remaining dialogs — and adding scaled tinted variants if needed —
+is the next pass, best tuned against the emulator.
 
 ## Debugging and known caveats
 

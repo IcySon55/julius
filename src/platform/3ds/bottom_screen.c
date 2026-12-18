@@ -174,8 +174,12 @@ static int message_list_down_x;
 static int message_list_down_y;
 // File dialog (load/save/delete saved games), modal like the message list.
 #define FD_NOT_EXIST_TIMEOUT 500
-#define FD_ROWS 8
-#define FD_ROW_H 16
+// Rows use the scaled FONT_MEDIUM_GREEN (~7px) so more fit in the same panel.
+// The list panel is still a whole number of 16px blocks (FD_PANEL_BLOCKS), so
+// the row height (FD_ROW_H) is decoupled from the block size.
+#define FD_ROWS 11
+#define FD_ROW_H 11
+#define FD_PANEL_BLOCKS 8
 #define FD_LIST_Y 64
 #define FD_PANEL_X 9
 #define FD_PANEL_W 262
@@ -203,6 +207,9 @@ static int fd_drag_start;
 static int fd_drag_scroll;
 static int fd_drag_moved;
 static scrollbar_type fd_scrollbar = {271, FD_LIST_Y, FD_ROWS * FD_ROW_H, 0, FD_ROWS, 0, 0};
+// Note: FD_ROWS*FD_ROW_H (121) is the visible list height in pixels; the
+// sunken panel behind it is FD_PANEL_BLOCKS (8) 16px blocks = 128px, which
+// covers it.
 static const uint8_t loading_text[] = "Loading...";
 static const int quit_button_x[] = {60, 220};
 
@@ -1286,8 +1293,10 @@ static void draw_file_dialog(void)
     text_draw_ellipsized(fd_typed, FD_PANEL_X + 6, FD_NAME_Y + 11,
         FD_PANEL_W - 12, FONT_NORMAL_WHITE, 0);
 
-    // File list in a sunken panel, like the message list.
-    draw_sunken_panel(FD_PANEL_X, FD_LIST_Y, FD_PANEL_W, FD_ROWS);
+    // File list in a sunken panel, like the message list. The panel is a whole
+    // number of 16px blocks; the rows themselves use the smaller medium-green
+    // font at FD_ROW_H pixels each.
+    draw_sunken_panel(FD_PANEL_X, FD_LIST_Y, FD_PANEL_W, FD_PANEL_BLOCKS);
     uint8_t file[FILE_NAME_MAX];
     graphics_set_clip_rectangle(FD_PANEL_X + 2, FD_LIST_Y,
         FD_PANEL_W - 4, FD_ROWS * FD_ROW_H);
@@ -1298,12 +1307,13 @@ static void draw_file_dialog(void)
         }
         encoding_from_utf8(fd_list->files[index], file, FILE_NAME_MAX);
         file_remove_extension(file);
-        // Same fonts as the desktop dialog: green image font for rows,
-        // white for the touched (focused) row.
+        // Scaled green font for rows (more per panel), white for the touched
+        // (focused) row. The white variant is still the full-size font, so the
+        // focused row is drawn a touch larger; that is fine as a highlight.
         font_t font = row == fd_pressed_row ? FONT_NORMAL_WHITE
-                                            : FONT_NORMAL_GREEN;
+                                            : FONT_MEDIUM_GREEN;
         text_ellipsize(file, font, FD_PANEL_W - 24);
-        text_draw(file, FD_PANEL_X + 6, FD_LIST_Y + 3 + row * FD_ROW_H,
+        text_draw(file, FD_PANEL_X + 6, FD_LIST_Y + 2 + row * FD_ROW_H,
             font, 0);
     }
     graphics_reset_clip_rectangle();
