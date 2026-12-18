@@ -120,9 +120,13 @@ every `render_pending` tick, so bottom-screen widgets must never rely on
 
 - In city mode only `touchId == 1` (the bottom stylus) is consumed here; the top
   screen keeps map interaction.
-- The N3DS SDL driver resets touch coordinates before sending touch-up, so taps
-  are decided at FINGERDOWN, the last position is remembered, and activation
-  happens at FINGERUP using remembered coordinates.
+- The N3DS SDL driver resets touch coordinates to (0, 0) before sending
+  touch-up, so taps are decided at FINGERDOWN and FINGERMOTION carries the
+  live position; `touch_last_x/y` records it. Activation happens at FINGERUP
+  and **only fires when the finger left the screen still over the target it
+  pressed** — every activation site (city buttons, dialog buttons, menu bar,
+  main-menu buttons, message list, file dialog) re-hit-tests the remembered
+  release position. This is global behaviour for all touch buttons.
 - Button hit indices are 1-based in the touch layer (0 = "no button").
 - Modal panels (menu dropdowns, the message list, the file dialog) get an
   early branch in `n3ds_bottom_screen_handle_touch()` that consumes every

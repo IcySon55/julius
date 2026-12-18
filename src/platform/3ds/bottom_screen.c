@@ -149,6 +149,10 @@ static int dialog_year;
 static int render_pending;
 static int focused_button;
 static int pressed_button;
+// Last press/motion position; the driver zeroes coordinates on touch-up, so
+// release-position checks use these.
+static int touch_last_x;
+static int touch_last_y;
 static int minimap_drag;
 static int minimap_last_x;
 static int minimap_last_y;
@@ -1855,6 +1859,14 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
     int button = 0;
     int in_bounds = x >= 0 && x < N3DS_BOTTOM_WIDTH && y >= 0 && y < N3DS_BOTTOM_HEIGHT;
 
+    // The n3ds driver reports (0, 0) on touch-up, so remember the last
+    // press/motion position: activations only fire when the finger is
+    // *released* still over the button it pressed.
+    if (event_type != SDL_FINGERUP) {
+        touch_last_x = x;
+        touch_last_y = y;
+    }
+
     if (file_dialog_visible) {
         // Modal file dialog: drag the list to scroll, tap rows to select,
         // the name field to type, OK/Cancel to act.
@@ -1897,26 +1909,35 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
             return 1;
         }
         if (event_type == SDL_FINGERUP) {
+            // Global rule: a tap only fires if the finger left the screen
+            // still over the same target it pressed.
             if (!fd_drag_moved) {
-                if (fd_cancel_at(fd_down_x, fd_down_y)) {
+                int rx = touch_last_x;
+                int ry = touch_last_y;
+                if (fd_cancel_at(fd_down_x, fd_down_y) &&
+                    fd_cancel_at(rx, ry)) {
                     sound_effect_play(SOUND_EFFECT_ICON);
                     fd_close();
                     if (!city_visible && fd_opened_from_menu) {
                         // Opened from the main menu: return to its buttons.
                         menu_visible = 1;
                     }
-                } else if (fd_ok_at(fd_down_x, fd_down_y)) {
+                } else if (fd_ok_at(fd_down_x, fd_down_y) &&
+                    fd_ok_at(rx, ry)) {
                     sound_effect_play(SOUND_EFFECT_ICON);
                     fd_ok();
-                } else if (fd_arrow_at(fd_down_x, fd_down_y) != 0) {
+                } else if (fd_arrow_at(fd_down_x, fd_down_y) != 0 &&
+                    fd_arrow_at(rx, ry) != 0) {
                     // Arrow taps click like the desktop scrollbar buttons.
                     sound_effect_play(SOUND_EFFECT_ICON);
-                } else if (fd_name_at(fd_down_x, fd_down_y)) {
+                } else if (fd_name_at(fd_down_x, fd_down_y) &&
+                    fd_name_at(rx, ry)) {
                     keyboard_start_capture(fd_typed, FILE_NAME_MAX, 0,
                         FD_PANEL_W - 8, FONT_SMALL_PLAIN);
                 } else {
                     int row = fd_row_at(fd_down_x, fd_down_y);
-                    if (row >= 0 && fd_scroll + row < fd_list->num_files) {
+                    if (row >= 0 && fd_scroll + row < fd_list->num_files &&
+                        fd_row_at(rx, ry) == row) {
                         sound_effect_play(SOUND_EFFECT_ICON);
                         fd_select_row(row);
                     }
@@ -1972,12 +1993,16 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
         }
         if (event_type == SDL_FINGERUP) {
             if (!message_list_drag_moved) {
-                if (message_list_close_at(message_list_down_x, message_list_down_y)) {
+                int rx = touch_last_x;
+                int ry = touch_last_y;
+                if (message_list_close_at(message_list_down_x, message_list_down_y)
+                    && message_list_close_at(rx, ry)) {
                     sound_effect_play(SOUND_EFFECT_ICON);
                     message_list_visible = 0;
                     message_list_reopen = 0;
                 } else if (message_list_help_at(message_list_down_x,
-                               message_list_down_y)) {
+                               message_list_down_y)
+                    && message_list_help_at(rx, ry)) {
                     sound_effect_play(SOUND_EFFECT_ICON);
                     message_list_visible = 0;
                     message_list_reopen = 1;
@@ -1987,7 +2012,7 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
                 } else {
                     int row = message_list_row_at(message_list_down_x,
                         message_list_down_y);
-                    if (row >= 0) {
+                    if (row >= 0 && message_list_row_at(rx, ry) == row) {
                         sound_effect_play(SOUND_EFFECT_ICON);
                         message_list_open_row(row);
                     }
@@ -2069,11 +2094,30 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
             render_pending = 1;
         }
     } else if (event_type == SDL_FINGERUP) {
-        // The N3DS SDL driver sends touch-up after resetting its coordinates.
+        // The N3DS SDL driver sends touch-up after resetting its coordinates
+        // to (0, 0), so the release position is the last press/motion
+        // position. A tap only fires if the finger left the screen over the
+        // button it pressed.
+        int x_release = touch_last_x;
+        int y_release = touch_last_y;
+        int release_button = 0;
+        if (dialog_visible) {
+            release_button = quit_dialog_button_at(x_release, y_release);
+        } else if (city_visible) {
+            int index = city_button_at(x_release, y_release);
+            release_button = index >= 0 ? index + 1 : 0;
+        } else {
+            release_button = button_at(x_release, y_release);
+        }
         int had_press = pressed_button || pressed_button == -1;
-        int activate_button = had_press && focused_button == pressed_button ? pressed_button : 0;
+        int activate_button =
+            had_press && focused_button == pressed_button &&
+            release_button == pressed_button ? pressed_button : 0;
         int was_drag = minimap_drag;
         int menubar = pressed_menubar;
+        int menubar_release = city_visible && !minimap_drag &&
+                y_release < TOP_MENU_HEIGHT
+            ? menubar_at(x_release, y_release) + 1 : 0;
         pressed_button = 0;
         focused_button = 0;
         minimap_drag = 0;
@@ -2100,7 +2144,7 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
         } else if (city_visible && in_bounds) {
             if (activate_button > 0) {
                 city_button_clicked(activate_button - 1);
-            } else if (menubar > 0) {
+            } else if (menubar > 0 && menubar == menubar_release) {
                 // Open the dropdown on the bottom screen, below its label.
                 sound_effect_play(SOUND_EFFECT_ICON);
                 open_menu = menubar;
@@ -2111,8 +2155,8 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
                 // touch-up. Re-applying an already-applied drag position is
                 // a harmless no-op.
                 handle_city_minimap_tap(minimap_last_x, minimap_last_y);
-            } else if (city_minimap_at(x, y)) {
-                handle_city_minimap_tap(x, y);
+            } else if (city_minimap_at(x_release, y_release)) {
+                handle_city_minimap_tap(x_release, y_release);
             }
         }
     }
