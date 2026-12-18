@@ -72,6 +72,26 @@ static int load_startup_assets(void)
     return image_load_startup_assets(CLIMATE_CENTRAL, assets, count);
 }
 
+// UI graphics (buttons, icons, panels, message popups) are stored as external
+// bitmaps that the engine would otherwise re-read and re-decode from the SD
+// card on every draw. Cache them all here, during startup, so the file dialog
+// and the first message popup draw from memory instead of stalling on I/O.
+static void cache_dialog_graphics(void)
+{
+    static const struct { int group; int count; } groups[] = {
+        {GROUP_CONTEXT_ICONS, 30},
+        {GROUP_OK_CANCEL_SCROLL_BUTTONS, 40},
+        {GROUP_MESSAGE_ADVISOR_BUTTONS, 30},
+        {GROUP_ARROW_MESSAGE_PROBLEMS, 24},
+        {GROUP_MESSAGE_IMAGES, 32},
+        {GROUP_PANEL_WINDOWS, 40},
+        {GROUP_LABOR_PRIORITY_LOCK, 20}
+    };
+    for (unsigned int i = 0; i < sizeof(groups) / sizeof(groups[0]); i++) {
+        image_cache_group(groups[i].group, groups[i].count);
+    }
+}
+
 static void render_graphics_loading_progress(int progress)
 {
     n3ds_bottom_screen_set_graphics_progress(progress * 75 / 100);
@@ -191,6 +211,13 @@ int game_init(void)
         return 0;
     }
 #ifdef __3DS__
+    // Pre-decode the dialog and message-popup graphics into the external
+    // bitmap cache while the loading screen is still up. Without this the
+    // first file dialog and first message popup each stall while their
+    // button/icon/panel bitmaps are read and expanded from the SD card.
+    cache_dialog_graphics();
+    n3ds_bottom_screen_set_graphics_progress(90);
+
     // The file cache (USE_FILE_CACHE) scans the SD card lazily on the first
     // directory listing, which stalls the first file dialog for seconds and
     // also slows down sound path resolution on first play. Warm the base

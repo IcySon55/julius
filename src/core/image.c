@@ -26,6 +26,11 @@
 #define EXTERNAL_FONT_INDEX_SIZE ENTRY_SIZE * EXTERNAL_FONT_ENTRIES
 
 #define MAIN_DATA_SIZE 30000000
+// Arena for decoded external bitmaps cached on first use. Only UI-scale
+// graphics (dialogs, buttons, icons, panels) are ever external, so a few
+// MiB hold thousands of small images. This is a soft budget: when it fills,
+// uncached images fall back to decode-on-draw.
+#define EXTERNAL_CACHE_DATA_SIZE 4000000
 #define EMPIRE_DATA_SIZE (2000*1000*4)
 #define ENEMY_DATA_SIZE 2400000
 #define EXTERNAL_FONT_DATA_SIZE 1500000
@@ -139,6 +144,15 @@ static struct {
     color_t *font_data;
     uint8_t *tmp_data;
     int startup_data_offset;
+    // Cache of decoded external bitmaps (dialog graphics and other small,
+    // reused images). External images are otherwise re-read and re-decoded
+    // from storage on every draw; caching the first decode turns later draws
+    // into a pointer lookup. ext_cache[id] holds the pixel pointer once an
+    // external image has been decoded, or null if not yet cached.
+    const color_t **ext_cache;
+    color_t *ext_data;
+    int ext_data_offset;
+    int ext_data_capacity;
     image_load_yield_callback load_yield_callback;
     int load_yield_bytes;
 } data = {.current_climate = -1};
@@ -161,6 +175,22 @@ int image_init(void)
         free(data.enemy_data);
         free(data.tmp_data);
         return 0;
+    }
+    // The external-bitmap cache is optional: a platform that is short on
+    // memory can leave it null and fall back to re-decoding on every draw.
+    data.ext_data_offset = 0;
+    data.ext_data_capacity = 0;
+    data.ext_cache = 0;
+    data.ext_data = (color_t *) malloc(EXTERNAL_CACHE_DATA_SIZE);
+    data.ext_cache = (const color_t **) calloc(MAIN_ENTRIES, sizeof(const color_t *));
+    if (data.ext_data && data.ext_cache) {
+        data.ext_data_capacity = EXTERNAL_CACHE_DATA_SIZE / (int) sizeof(color_t);
+    } else {
+        log_info("External bitmap cache disabled (low memory)", 0, 0);
+        free(data.ext_data);
+        free(data.ext_cache);
+        data.ext_data = 0;
+        data.ext_cache = 0;
     }
     return 1;
 }
@@ -516,6 +546,12 @@ int image_load_climate_with_progress(
     }
     buffer_init(&buf, data.tmp_data, data_size);
     convert_images(data.main, MAIN_ENTRIES, &buf, data.main_data, progress_callback);
+    // A new climate index renumbers external images, so any cached external
+    // pixels are for the previous index and must be dropped.
+    if (data.ext_cache) {
+        memset(data.ext_cache, 0, MAIN_ENTRIES * sizeof(const color_t *));
+    }
+    data.ext_data_offset = 0;
     data.current_climate = climate_id;
     data.is_editor = is_editor;
 
@@ -935,6 +971,10 @@ int image_load_enemy_with_progress(int enemy_id, image_load_progress_callback pr
 
 static const color_t *load_external_data(int image_id)
 {
+    // Serve from the cache when this external image has already been decoded.
+    if (data.ext_cache && data.ext_cache[image_id]) {
+        return data.ext_cache[image_id];
+    }
     image *img = &data.main[image_id];
     char filename[FILE_NAME_MAX] = "555/";
     strcpy(&filename[4], data.bitmaps[img->draw.bitmap_id]);
@@ -957,19 +997,50 @@ static const color_t *load_external_data(int image_id)
     }
     buffer buf;
     buffer_init(&buf, data.tmp_data, size);
-    color_t *dst = (color_t*) &data.tmp_data[4000000];
+    // Decode into the scratch area, then copy the decoded pixels into the
+    // persistent cache so later draws skip the storage read and expansion.
+    color_t *scratch = (color_t*) &data.tmp_data[4000000];
+    int pixel_count;
     // NB: isometric images are never external
     if (img->draw.is_fully_compressed) {
-        convert_compressed(&buf, img->draw.data_length, dst);
+        pixel_count = convert_compressed(&buf, img->draw.data_length, scratch);
     } else {
-        convert_uncompressed(&buf, img->draw.data_length, dst);
+        pixel_count = convert_uncompressed(&buf, img->draw.data_length, scratch);
     }
-    return dst;
+    if (!data.ext_data || data.ext_data_offset + pixel_count > data.ext_data_capacity) {
+        // Cache is off or full: return the scratch pixels. They are only
+        // valid until the next decode, matching the pre-cache behavior.
+        return scratch;
+    }
+    color_t *cached = &data.ext_data[data.ext_data_offset];
+    memcpy(cached, scratch, (size_t) pixel_count * sizeof(color_t));
+    data.ext_data_offset += pixel_count;
+    if (data.ext_cache) {
+        data.ext_cache[image_id] = cached;
+    }
+    return cached;
 }
 
 int image_group(int group)
 {
     return data.group_image_ids[group];
+}
+
+void image_cache_group(int group, int count)
+{
+    if (group < 0 || group >= (int) (sizeof(data.group_image_ids) / sizeof(data.group_image_ids[0]))) {
+        return;
+    }
+    int base = data.group_image_ids[group];
+    for (int i = 0; i < count; i++) {
+        int id = base + i;
+        if (id < 0 || id >= MAIN_ENTRIES) {
+            break;
+        }
+        // image_data decodes and caches external images; inline images are
+        // already resident, so this only warms the external ones.
+        image_data(id);
+    }
 }
 
 const image *image_get(int id)
