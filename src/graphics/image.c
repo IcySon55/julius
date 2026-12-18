@@ -3,42 +3,21 @@
 #include "core/log.h"
 #include "graphics/graphics.h"
 #include "graphics/screen.h"
+#include <stdlib.h>
 #include <string.h>
 
 #ifdef __3DS__
 // FONT_MEDIUM_GREEN reuses FONT_NORMAL_GREEN's glyph bitmaps but draws them at
-// scale_percent (60%) so bottom-screen dialogs fit more text. Like the normal
-// green font it is two-tone: a light highlight offset down-right, then the dark
-// stroke on top. Glyph source pixels are colour_t; COLOR_SG2_TRANSPARENT marks
-// an unset (background) pixel. Nearest-neighbour sampled.
+// MEDIUM_GREEN_SCALE (60%) so bottom-screen dialogs fit more text. Font glyph
+// pixels in main_data are stored as RLE runs (the same format draw_compressed
+// decodes: a 255 run byte is followed by a transparency-skip count, any other
+// count byte is followed by that many concrete pixels), so this walks the runs
+// row by row and paints each source pixel into the output pixel that covers
+// it. At 60% the normal green font's +1,+1 highlight pass would overlap the
+// stroke and bleed past the glyph box, so the scaled glyph is single-tone in
+// the dark green; the scale can be raised if 60% proves too small.
 #define MEDIUM_GREEN_SCALE 60
 #define MEDIUM_GREEN_DARK 0x180800
-#define MEDIUM_GREEN_LIGHT 0xe7cfad
-
-// One nearest-neighbour downsampled pass of the glyph, painting every set pixel
-// with fill at (draw_x, draw_y), clipped to the (out_w, out_h) glyph box.
-static void draw_scaled_letter_pass(const image *img, const color_t *data,
-    int out_w, int out_h, int draw_x, int draw_y, color_t fill)
-{
-    const clip_info *clip = graphics_get_clip_info(draw_x, draw_y, out_w, out_h);
-    if (!clip->is_visible) {
-        return;
-    }
-    int x_max = out_w - clip->clipped_pixels_right;
-    int y_max = out_h - clip->clipped_pixels_bottom;
-    for (int oy = clip->clipped_pixels_top; oy < y_max; oy++) {
-        // Nearest-neighbour source row for this output row.
-        int sy = oy * img->height / out_h;
-        const color_t *row = data + sy * img->width;
-        color_t *dst = graphics_get_pixel(draw_x + clip->clipped_pixels_left, draw_y + oy);
-        for (int ox = clip->clipped_pixels_left; ox < x_max; ox++, dst++) {
-            int sx = ox * img->width / out_w;
-            if (row[sx] != COLOR_SG2_TRANSPARENT) {
-                *dst = fill;
-            }
-        }
-    }
-}
 
 static void draw_scaled_letter(const image *img, const color_t *data, int x, int y)
 {
@@ -47,10 +26,45 @@ static void draw_scaled_letter(const image *img, const color_t *data, int x, int
     if (out_w < 1 || out_h < 1) {
         return;
     }
-    // Two-tone: light highlight offset down-right, then the dark stroke on top,
-    // matching FONT_NORMAL_GREEN's 1:1 rendering.
-    draw_scaled_letter_pass(img, data, out_w, out_h, x + 1, y + 1, MEDIUM_GREEN_LIGHT);
-    draw_scaled_letter_pass(img, data, out_w, out_h, x, y, MEDIUM_GREEN_DARK);
+    const clip_info *clip = graphics_get_clip_info(x, y, out_w, out_h);
+    if (!clip->is_visible) {
+        return;
+    }
+    int x_end = out_w - clip->clipped_pixels_right;
+    int y_end = out_h - clip->clipped_pixels_bottom;
+    if (clip->clipped_pixels_left >= x_end) {
+        return;
+    }
+    // Decode each source row once (RLE run format), then paint the source
+    // pixels whose covering output column is visible.
+    color_t *row_buf = (color_t *) malloc((size_t) img->width * sizeof(color_t));
+    if (!row_buf) {
+        return;
+    }
+    for (int oy = clip->clipped_pixels_top; oy < y_end; oy++) {
+        int x = 0;
+        while (x < img->width) {
+            color_t b = *data;
+            data++;
+            if (b == 255) {
+                x += *data;
+                data++;
+            } else {
+                for (color_t i = 0; i < b && x < img->width; i++, x++) {
+                    row_buf[x] = *data++;
+                }
+            }
+        }
+        color_t *dst = graphics_get_pixel(x + clip->clipped_pixels_left, y + oy);
+        for (int sx = clip->clipped_pixels_left; sx < x_end; sx++) {
+            int source_x = sx * img->width / out_w;
+            if (row_buf[source_x] != COLOR_SG2_TRANSPARENT) {
+                *dst = MEDIUM_GREEN_DARK;
+            }
+            dst++;
+        }
+    }
+    free(row_buf);
 }
 #endif
 
