@@ -15,5 +15,12 @@ void widget_top_menu_init(void);
 int widget_top_menu_item_info(
     int menu_id, int visible_index, int *text_group, int *text_number);
 void widget_top_menu_click(int menu_id, int visible_index);
+#ifdef __3DS__
+// Push/pop the real WINDOW_TOP_MENU in bottom-screen mode so the city pauses
+// while the dropdown is open. Pair open with close; activation goes through
+// widget_top_menu_click after closing (see the bottom screen's close_open_menu).
+void widget_top_menu_open_bottom(int menu_id);
+void widget_top_menu_close_bottom(void);
+#endif
 
 #endif // WINDOW_TOP_MENU_H

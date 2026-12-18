@@ -249,8 +249,39 @@ is to make `window/file_dialog.c` the single owner of state and actions and
 have the bottom screen be a pure renderer + touch adapter that reads/calls the
 engine's dialog through a small public API — mirroring how the message dialog
 passes its data to the bottom screen and calls back into its button handlers.
-The top-menu dropdown intentionally does *not* pause (matching the desktop,
-where opening a top menu keeps the city running).
+
+**The top-menu dropdown now hijacks the flow too.** On desktop the top menu is
+its own window (`WINDOW_TOP_MENU`, shown by `top_menu_window_show`), so opening
+a dropdown pauses the city. The bottom screen originally tracked its dropdown
+with a local `open_menu` flag and pushed no window, so the city kept running.
+It now routes through the real window: opening a dropdown calls
+`widget_top_menu_open_bottom(menu_id)` (pushes `WINDOW_TOP_MENU` in
+bottom-screen mode — `draw_foreground`/`handle_input` early-return on the top
+screen, the dropdown is drawn on the bottom screen from the engine's own menu
+data via `widget_top_menu_item_info`), and closing calls
+`widget_top_menu_close_bottom()`. Item activation reuses the desktop
+`widget_top_menu_click` verbatim (close the bottom window first, then let the
+desktop logic push its own menu window, run the handler, and pop), so every
+menu item behaves exactly as on desktop.
+
+Two interactions this required:
+- **File-dialog open from the dropdown** must not leave the menu window
+  underneath. The top-menu handlers now call
+  `n3ds_bottom_screen_show_file_dialog_bottom()`, which pops the current
+  `WINDOW_TOP_MENU` before opening the bottom-screen file dialog (mirroring the
+  desktop handler's `window_go_back()`). The main-menu Load path keeps using
+  the plain `n3ds_bottom_screen_show_file_dialog()` (no menu window to pop).
+- **`sync_bottom_screen_city`** must not call `hide_city` while a bottom-screen
+  overlay is over the city, because the overlay window's underlying redraw runs
+  the city's `draw_background`. `n3ds_bottom_screen_has_modal()` now covers
+  both the file dialog and the open dropdown.
+
+**Next instance of the same pattern:** the bottom-screen message list
+(`n3ds_bottom_screen_show_message_list`) is also rendered outside the window
+system, so like the file dialog before this fix it does not pause the city; on
+desktop it is the real `WINDOW_MESSAGE_LIST`. Converting it should follow the
+same hijack (push the real window, re-route rendering to the bottom screen,
+guard `sync_bottom_screen_city`).
 
 ### Porting the city message popup
 

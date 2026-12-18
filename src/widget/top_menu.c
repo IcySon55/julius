@@ -15,6 +15,7 @@
 #include "graphics/screen.h"
 #include "graphics/text.h"
 #include "graphics/window.h"
+#include "input/input.h"
 #include "scenario/property.h"
 #include "widget/city.h"
 #include "window/advisors.h"
@@ -117,6 +118,14 @@ static struct {
     int open_sub_menu;
     int focus_menu_id;
     int focus_sub_menu_id;
+#ifdef __3DS__
+    // When set, this window is owned by the 3DS bottom screen: it still owns
+    // the window stack (so the city pauses while the dropdown is open, exactly
+    // like the desktop), but the dropdown is drawn and touched on the bottom
+    // screen via widget_top_menu_item_info / widget_top_menu_click instead of
+    // the top-screen menu_draw. See 3DS.md.
+    int bottom_screen;
+#endif
 } data;
 
 static struct {
@@ -177,6 +186,13 @@ static void draw_background(void)
 
 static void draw_foreground(void)
 {
+#ifdef __3DS__
+    // The bottom screen draws the dropdown from this window's menu state; the
+    // top screen only shows the city underneath.
+    if (data.bottom_screen) {
+        return;
+    }
+#endif
     if (data.open_sub_menu) {
         menu_draw(&menu[data.open_sub_menu - 1], data.focus_sub_menu_id);
     }
@@ -184,6 +200,17 @@ static void draw_foreground(void)
 
 static void handle_input(const mouse *m, const hotkeys *h)
 {
+#ifdef __3DS__
+    // The bottom screen owns touch for the dropdown; the top screen only needs
+    // to honour back to dismiss it.
+    if (data.bottom_screen) {
+        if (input_go_back_requested(m, h)) {
+            clear_state();
+            window_go_back();
+        }
+        return;
+    }
+#endif
     widget_top_menu_handle_input(m, h);
 }
 
@@ -203,6 +230,46 @@ void widget_top_menu_init(void)
 {
     init();
 }
+
+#ifdef __3DS__
+void widget_top_menu_open_bottom(int menu_id)
+{
+    if (menu_id < 1 || menu_id > 4) {
+        return;
+    }
+    // Push the real WINDOW_TOP_MENU so the window stack knows a menu is open
+    // and the city pauses behind the dropdown, exactly like the desktop. The
+    // dropdown itself is drawn and touched on the bottom screen (this window's
+    // draw_foreground/handle_input early-return because bottom_screen is set).
+    data.open_sub_menu = menu_id;
+    data.focus_sub_menu_id = 0;
+    data.bottom_screen = 1;
+    window_type window = {
+        WINDOW_TOP_MENU,
+        draw_background,
+        draw_foreground,
+        handle_input
+    };
+    init();
+    window_show(&window);
+}
+
+void widget_top_menu_close_bottom(void)
+{
+    // Called by the bottom screen when the dropdown closes: clear the menu
+    // state and pop the window so the city resumes. Only pops if this window
+    // is still current, so an activation that already opened another window
+    // (or switched windows) is not disturbed.
+    if (data.bottom_screen) {
+        data.bottom_screen = 0;
+    }
+    data.open_sub_menu = 0;
+    data.focus_sub_menu_id = 0;
+    if (window_is(WINDOW_TOP_MENU)) {
+        window_go_back();
+    }
+}
+#endif
 
 int widget_top_menu_item_info(int menu_id, int visible_index, int *text_group, int *text_number)
 {
@@ -476,7 +543,7 @@ static void menu_file_load_game(int param)
     clear_state();
     building_construction_clear_type();
 #ifdef __3DS__
-    if (n3ds_bottom_screen_show_file_dialog(FILE_DIALOG_LOAD)) {
+    if (n3ds_bottom_screen_show_file_dialog_bottom(FILE_DIALOG_LOAD)) {
         return;
     }
 #endif
@@ -488,7 +555,7 @@ static void menu_file_save_game(int param)
 {
     clear_state();
 #ifdef __3DS__
-    if (n3ds_bottom_screen_show_file_dialog(FILE_DIALOG_SAVE)) {
+    if (n3ds_bottom_screen_show_file_dialog_bottom(FILE_DIALOG_SAVE)) {
         return;
     }
 #endif
@@ -500,7 +567,7 @@ static void menu_file_delete_game(int param)
 {
     clear_state();
 #ifdef __3DS__
-    if (n3ds_bottom_screen_show_file_dialog(FILE_DIALOG_DELETE)) {
+    if (n3ds_bottom_screen_show_file_dialog_bottom(FILE_DIALOG_DELETE)) {
         return;
     }
 #endif

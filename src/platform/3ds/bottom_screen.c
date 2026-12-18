@@ -1765,6 +1765,19 @@ void n3ds_bottom_screen_show_message_list(void)
 // Opens the bottom-screen file dialog for saved games. Returns 0 when the
 // bottom screen is unavailable so the caller can fall back to the desktop
 // window. Mirrors window/file_dialog.c's init() for FILE_TYPE_SAVED_GAME.
+int n3ds_bottom_screen_show_file_dialog_bottom(int dialog_type)
+{
+    // Entry point for opening the file dialog from the city's top-menu
+    // dropdown. The menu item runs inside widget_top_menu_click, which has the
+    // real WINDOW_TOP_MENU on the stack; pop it first so the dialog does not
+    // open with a stale menu window underneath (mirroring the desktop handler's
+    // window_go_back()). Then open the bottom-screen dialog as usual.
+    if (window_is(WINDOW_TOP_MENU)) {
+        window_go_back();
+    }
+    return n3ds_bottom_screen_show_file_dialog(dialog_type);
+}
+
 int n3ds_bottom_screen_show_file_dialog(int dialog_type)
 {
     if (!create_resources()) {
@@ -1816,10 +1829,12 @@ int n3ds_bottom_screen_city_active(void)
 
 int n3ds_bottom_screen_has_modal(void)
 {
-    // The file dialog is the one bottom-screen modal that hides its city
-    // backdrop; the message/quit dialogs keep city_visible set and are handled
-    // separately, so only the file dialog needs to suppress the city hide.
-    return file_dialog_visible;
+    // Bottom-screen overlays that are drawn over a still-visible city: the
+    // load/save/delete file dialog and the top-menu dropdown. The city window's
+    // background sync uses this to avoid hiding the city (and the overlay) when
+    // one of these is merely the top window over a paused city — the
+    // underlying-window redraw would otherwise report the city as inactive.
+    return file_dialog_visible || open_menu;
 }
 
 void n3ds_bottom_screen_refresh_city(void)
@@ -1864,6 +1879,12 @@ static void close_open_menu(int visible_item)
     menu_focus_item = 0;
     pressed_menu_item = 0;
     render_pending = 1;
+    // Dismiss the bottom-screen menu window first (resuming the city), then
+    // let the desktop activation logic run: widget_top_menu_click manages its
+    // own WINDOW_TOP_MENU, runs the item's handler, and pops it if the handler
+    // opened no window of its own. Doing this in that order keeps the window
+    // stack identical to a desktop menu click.
+    widget_top_menu_close_bottom();
     if (visible_item >= 0) {
         sound_effect_play(SOUND_EFFECT_ICON);
         widget_top_menu_click(menu, visible_item);
@@ -2175,9 +2196,12 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
                 city_button_clicked(activate_button - 1);
             } else if (menubar > 0 && menubar == menubar_release) {
                 // Open the dropdown on the bottom screen, below its label.
+                // Push the real WINDOW_TOP_MENU (in bottom-screen mode) so the
+                // city pauses while the dropdown is open, matching the desktop.
                 sound_effect_play(SOUND_EFFECT_ICON);
                 open_menu = menubar;
                 menu_focus_item = 0;
+                widget_top_menu_open_bottom(menubar);
             } else if (was_drag) {
                 // Apply the last known position: a plain tap produces no
                 // motion events, and the driver resets coordinates on

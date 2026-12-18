@@ -27,6 +27,9 @@ void n3ds_bottom_screen_show_city(void);
 void n3ds_bottom_screen_hide_city(void);
 void n3ds_bottom_screen_show_message_list(void);
 int n3ds_bottom_screen_show_file_dialog(int dialog_type);
+// Open the file dialog from the city's top-menu dropdown: pops the current
+// WINDOW_TOP_MENU first so no stale menu window is left under the dialog.
+int n3ds_bottom_screen_show_file_dialog_bottom(int dialog_type);
 int n3ds_bottom_screen_city_active(void);
 // True while a bottom-screen modal (e.g. the load/save/delete file dialog) is
 // open. The city window's background sync uses this to avoid tearing the city
