@@ -124,19 +124,31 @@ every `render_pending` tick, so bottom-screen widgets must never rely on
   are decided at FINGERDOWN, the last position is remembered, and activation
   happens at FINGERUP using remembered coordinates.
 - Button hit indices are 1-based in the touch layer (0 = "no button").
-- Modal panels (menu dropdowns, the message list) get an early branch in
-  `n3ds_bottom_screen_handle_touch()` that consumes every event; scrolling uses
-  drag with a ~6px threshold so small movements do not steal taps.
+- Modal panels (menu dropdowns, the message list, the file dialog) get an
+  early branch in `n3ds_bottom_screen_handle_touch()` that consumes every
+  event; scrolling uses drag with a ~6px threshold so small movements do not
+  steal taps. Branch order matters: file dialog first, then message list,
+  then dropdown, then the normal city/menu path.
+- **Press feedback and sound**: every bottom-screen button animates with the
+  desktop `image_button` convention — the `+2` frame while held — and plays
+  `SOUND_EFFECT_ICON` on *release* (activation), never on press. Held state
+  is tracked per surface (`pressed_button` for city/dialog buttons,
+  `message_list_pressed_button`, `fd_pressed_button`/`fd_pressed_arrow`);
+  clear it on FINGERUP and when a drag starts. The scrollbar widget draws its
+  own arrows, so a pressed arrow is a `+2` frame overlaid on top
+  (`ok_cancel_base + 10/14`).
 
 ### Porting desktop windows
 
 Three integration patterns, all already used by ported windows:
 
-1. **Modal bottom panel** (message list): the content lives entirely in
+1. **Modal bottom panel** (message list, file dialog): the content lives entirely in
    `bottom_screen.c` as state + draw + touch handling. Do *not* push a
    `WINDOW_*` window; the window queue is a 3-slot ring (`MAX_QUEUE`) and
    desktop handlers that call `window_go_back()` assume specific stack layout.
-   Keeping the city window current avoids all stack bookkeeping.
+   Keeping the city window current avoids all stack bookkeeping. A panel that
+   can also open over the main menu (the file dialog) draws as its own
+   top-level branch in `draw_content()` before the menu branch.
 2. **Window wrapper** (popup and plain-message dialogs): the desktop window is
    still shown, but with a `bottom_screen` flag. When
    `n3ds_bottom_screen_show_*_dialog()` succeeds, the window's
@@ -151,6 +163,33 @@ Menu items opened from the bottom dropdowns go through
 `widget_top_menu_click()`, which pushes `WINDOW_TOP_MENU` first so handlers
 that `window_go_back()` to dismiss the menu behave exactly as on desktop, then
 pops it again if a toggle-style handler left it current.
+
+The file dialog is the worked example of pattern 1 with two entry points:
+`n3ds_bottom_screen_show_file_dialog(FILE_DIALOG_LOAD/SAVE/DELETE)` mirrors
+`window/file_dialog.c` for the saved-game type only — engine keyboard capture
+(`keyboard_start_capture`) for the name field, `dir_find_files_with_extension
+("sav")` for the list, and the desktop's `get_chosen_filename()` logic with
+UTF-8 conversions. It is intercepted from both `top_menu.c` (File menu items)
+and `main_menu.c` (Load Game button and load hotkey), each falling back to the
+desktop window when the bottom screen is unavailable. Opened from the main
+menu it records `fd_opened_from_menu` so cancelling restores the menu buttons
+and a successful load calls `window_city_show()`; opened in the city it just
+redraws. The 2-block name field matches the desktop input box — a 1-block
+`inner_panel_draw` renders no bottom bevel row and looks cut off.
+
+**Stale menu callback after loading a save.** The FINGERUP dispatcher checks
+`menu_callback` before city buttons. A city entered while a main-menu callback
+is still registered (the load-save flow) routed its first taps to the menu
+handler — one tap silently dead, another firing the quit dialog.
+`n3ds_bottom_screen_show_city()` now clears `menu_visible`, `menu_callback`,
+and the button state; any new mode that takes over the bottom screen from the
+menu must do the same.
+
+**Panels need a render keep-alive for non-touch updates.** The bottom screen
+only repaints on `render_pending`. Keyboard-typed text and the 500ms "file
+does not exist" title expire without touch events, so
+`n3ds_bottom_screen_render()` forces repaints while the file dialog captures
+the keyboard or its message timer is active.
 
 ### Porting the city message popup
 
@@ -263,13 +302,20 @@ which buttons it actually draws before picking a chrome.
   bevel with flat interior tiles, then draw the edge band shifted so its
   highlight completes exactly at the target edge. Band ids cycle with
   `(7*(yy-1)) % 35` to mirror `inner_panel_draw`'s `image_y` wrap.
-- **Text**: titles via `bottom_title_draw()` / `bottom_title_text_draw()`
-  (auto-downshift from the large font when the string overflows the title
-  bar). Body/list/footer text uses `FONT_SMALL_PLAIN` with explicit
-  `COLOR_*` tints — the small font has no color variants, so pass the color
-  (`lang_text_draw_colored`, `text_draw`, ...).
-- **Row highlighting**: pressed row tints red (`COLOR_FONT_RED`), others
-  white, mirroring the desktop's focus font swap.
+- **Text**: dialog titles that must fit a fixed band (e.g. above a name
+  field) draw at `FONT_NORMAL_BLACK` directly — `bottom_title_draw()` only
+  downshifts when the *large* font overflows, so a short "Loading a city"
+  stays large and collides with the panel below. Body/list/footer text uses
+  `FONT_SMALL_PLAIN` with explicit `COLOR_*` tints — the small font has no
+  color variants, so pass the color (`lang_text_draw_colored`, `text_draw`,
+  ...). When the desktop window uses an *image* font (the file dialog's row
+  list uses `FONT_NORMAL_GREEN`, white when focused), copy those font enums
+  instead of guessing tints; the green is baked into the glyph graphics and
+  has no color-constant equivalent.
+- **Row highlighting**: two options — the message list tints pressed rows red
+  (`COLOR_FONT_RED`) with small-font text; the file dialog copies the desktop
+  font swap (green rows, `FONT_NORMAL_WHITE` for the touched row, 11px normal
+  font in 16px rows).
 - **Numbers/badges**: white glyph with a black pass offset `(+1,+1)` drawn
   first (down-right shadow).
 - **State hygiene**: the show function initializes from game state
@@ -279,10 +325,12 @@ which buttons it actually draws before picking a chrome.
 Checklist for a new window: pick a pattern above; check which buttons the
 desktop window's `draw_foreground()` actually draws (the chrome you reuse decides
 this, and reusing the wrong one is the easiest mistake to make); add state +
-layout constants; draw last in the city content (modals paint over buttons); add
-the modal touch branch; wire the existing action (button/menu item) to the new
-show function; verify window-stack behaviour after close by re-opening a
-different menu afterwards.
+layout constants; draw last in the city content (modals paint over buttons);
+add the modal touch branch; wire the existing action (button/menu item) to the
+new show function; give every button a pressed frame and a release click; add
+a render keep-alive if anything on screen can change without a touch; verify
+window-stack behaviour after close by re-opening a different menu afterwards,
+and re-entering the city from the main menu.
 
 ## Debugging and known caveats
 
@@ -292,3 +340,5 @@ different menu afterwards.
 - Azahar 2127.1.1 did not correctly composite the 800-pixel wide framebuffer; this was addressed upstream in azahar-emu/azahar#2976. Azahar 2128.0-alpha1 was used for subsequent emulator checks. Azahar pauses rendering when unfocused and does not accept the synthetic input used in earlier tests, so foreground it before evaluating frame pacing or controls.
 - The remaining user-reported issue is cursor smoothness. The dead-zone fix is confirmed working on hardware; no current frame-rate measurement has established whether the remaining roughness comes from dropped frames, input sampling, or cursor acceleration.
 - The city message popup port has not been checked on hardware or in the emulator. Its layout was reasoned from the message-list constants rather than seen rendered, so verify the button positions and the date line against the HUD mockup. Open items on that dialog: the no-advisor case is inert (see the porting section), and message video still plays on the top screen while the bottom panel shows the text.
+- The time-limit/survival readout (`draw_time_left()` in `window/city.c`) sits flush at the top of the 3DS top screen (label y=0) because there is no top-menu bar there; desktop keeps it at y=25.
+- Sunken panels drawn below y=0 content: a panel only gets its bottom bevel row when it is 2+ blocks tall (`inner_panel_draw` renders the bottom band on the last row, and 1-block panels render only the top). Keep name fields and similar inputs at 2 blocks like the desktop input box.
