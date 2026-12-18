@@ -20,6 +20,14 @@ void sound_device_stop_music(void);
 void sound_device_stop_channel(int channel);
 
 /**
+ * Pre-loads the sound data of channels onto slow storage so the first play
+ * does not stall. Platforms where loading is fast can ignore this.
+ * @param channels Array of channel ids
+ * @param num_channels Number of channels
+ */
+void sound_device_warm_channels(const int *channels, int num_channels);
+
+/**
  * Use a custom music player, for external music data (e.g. videos)
  * @param bitdepth Bitdepth, either 8 or 16
  * @param num_channels Number of channels, 1 = mono, 2 = stereo

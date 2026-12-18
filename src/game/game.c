@@ -33,6 +33,9 @@
 #include "window/editor/map.h"
 #include "window/logo.h"
 #include "window/main_menu.h"
+#ifdef __3DS__
+#include "platform/file_manager_cache.h"
+#endif
 
 #ifdef __3DS__
 static void add_startup_asset(image_startup_asset *assets, int *count, int group, int offset)
@@ -188,6 +191,13 @@ int game_init(void)
         return 0;
     }
 #ifdef __3DS__
+    // The file cache (USE_FILE_CACHE) scans the SD card lazily on the first
+    // directory listing, which stalls the first file dialog for seconds and
+    // also slows down sound path resolution on first play. Warm the base
+    // directory's cache here, while the loading screen is still up, so the
+    // scan is not paid when the player opens a file dialog or hears the
+    // first sound effect.
+    platform_file_manager_cache_get_dir_info(".");
     n3ds_bottom_screen_set_graphics_progress(100);
 #endif
 

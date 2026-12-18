@@ -322,6 +322,19 @@ void sound_device_stop_channel(int channel)
     }
 }
 
+void sound_device_warm_channels(const int *channels, int num_channels)
+{
+    if (!data.initialized) {
+        return;
+    }
+    for (int i = 0; i < num_channels; i++) {
+        int channel = channels[i];
+        if (channel >= 0 && channel < MAX_CHANNELS) {
+            load_channel(&data.channels[channel]);
+        }
+    }
+}
+
 static void free_custom_audio_stream(void)
 {
 #ifdef USE_SDL_AUDIOSTREAM

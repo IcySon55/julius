@@ -8,6 +8,8 @@
 #include "city/view.h"
 #include "city/warning.h"
 #include "core/config.h"
+#include "core/image.h"
+#include "core/image_group.h"
 #include "figure/formation.h"
 #include "figure/formation_legion.h"
 #include "game/orientation.h"
@@ -24,6 +26,8 @@
 #include "map/grid.h"
 #include "scenario/building.h"
 #include "scenario/criteria.h"
+#include "sound/device.h"
+#include "sound/effect.h"
 #include "widget/city.h"
 #include "widget/city_with_overlay.h"
 #include "widget/top_menu.h"
@@ -129,6 +133,49 @@ static void draw_time_left(void)
         text_draw_number(total_months, '@', " ", 6 + width, text_y, FONT_NORMAL_BLACK);
     }
 }
+
+#ifdef __3DS__
+// Warm up message popup resources to avoid freezes on first message popup.
+// The image engine decodes external graphics from the SD card lazily on the
+// first draw (image_data -> load_external_data), and the sound backend
+// resolves and loads sound channels on the first play. On the slower SD
+// path this makes the first popup (and the first icon sound) stall the
+// city for seconds. When the city is shown we touch the exact image ids
+// and sound channels the message dialog, message list, and their buttons
+// use, once, so the stalls happen on city load instead of mid-game.
+static void warmup_message_resources(void)
+{
+    // Touch the pixel data of every image the popup UI can draw.
+    // image_data returns NULL for out-of-range ids, which is fine here.
+    int advisor_base = image_group(GROUP_MESSAGE_ADVISOR_BUTTONS);
+    for (int i = 0; i < 30; i++) {
+        image_data(advisor_base + i);
+    }
+    int arrow_base = image_group(GROUP_ARROW_MESSAGE_PROBLEMS);
+    for (int i = 0; i < 24; i++) {
+        image_data(arrow_base + i);
+    }
+    int icon_base = image_group(GROUP_CONTEXT_ICONS);
+    for (int i = 0; i < 24; i++) {
+        image_data(icon_base + i);
+    }
+    int msg_base = image_group(GROUP_MESSAGE_IMAGES);
+    for (int i = 0; i < 32; i++) {
+        image_data(msg_base + i);
+    }
+
+    // Pre-load the sound channels a popup can trigger: the icon sound the
+    // bottom screen's buttons play, and the fanfares a new message posts
+    // with. Loading (without playing) keeps the decoded chunks cached, so
+    // the first popup plays them without an SD-card stall.
+    const int channels[] = {
+        SOUND_EFFECT_ICON,
+        SOUND_EFFECT_FANFARE,
+        SOUND_EFFECT_FANFARE_URGENT
+    };
+    sound_device_warm_channels(channels, 3);
+}
+#endif
 
 static void draw_speedrun_info(void)
 {
@@ -398,6 +445,9 @@ void window_city_show(void)
             return;
         }
     }
+#ifdef __3DS__
+    warmup_message_resources();
+#endif
     window_type window = {
         WINDOW_CITY,
         draw_background,
