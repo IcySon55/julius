@@ -156,10 +156,10 @@ static void warmup_message_resources(void)
     // are usually already cached at startup (game.c caches them), so this is
     // a cheap no-op then; it is kept as a safety net in case the cache was
     // full or the climate reloaded and dropped the cached pixels.
-    image_cache_group(GROUP_MESSAGE_ADVISOR_BUTTONS, 30);
-    image_cache_group(GROUP_ARROW_MESSAGE_PROBLEMS, 24);
-    image_cache_group(GROUP_CONTEXT_ICONS, 24);
-    image_cache_group(GROUP_MESSAGE_IMAGES, 32);
+    image_cache_group(GROUP_MESSAGE_ADVISOR_BUTTONS, 30, 0);
+    image_cache_group(GROUP_ARROW_MESSAGE_PROBLEMS, 24, 0);
+    image_cache_group(GROUP_CONTEXT_ICONS, 24, 0);
+    image_cache_group(GROUP_MESSAGE_IMAGES, 32, 0);
 
     // Pre-load the sound channels a popup can trigger: the icon sound the
     // bottom screen's buttons play, and the fanfares a new message posts

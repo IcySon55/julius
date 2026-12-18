@@ -1026,20 +1026,29 @@ int image_group(int group)
     return data.group_image_ids[group];
 }
 
-void image_cache_group(int group, int count)
+void image_cache_group(int group, int count, image_load_progress_callback callback)
 {
     if (group < 0 || group >= (int) (sizeof(data.group_image_ids) / sizeof(data.group_image_ids[0]))) {
         return;
     }
     int base = data.group_image_ids[group];
+    // Count the ids that are actually in range so progress is accurate even
+    // when the caller over-counts past the end of the group.
+    int total = 0;
     for (int i = 0; i < count; i++) {
-        int id = base + i;
-        if (id < 0 || id >= MAIN_ENTRIES) {
+        if (base + i < 0 || base + i >= MAIN_ENTRIES) {
             break;
         }
+        total++;
+    }
+    for (int i = 0; i < total; i++) {
+        int id = base + i;
         // image_data decodes and caches external images; inline images are
         // already resident, so this only warms the external ones.
         image_data(id);
+        if (callback && total > 0) {
+            callback((i + 1) * 100 / total);
+        }
     }
 }
 

@@ -135,8 +135,9 @@ int image_group(int group);
  * screen to avoid first-use stalls for UI graphics such as dialogs.
  * @param group Image group to cache
  * @param count Number of images in the group to decode, starting at offset 0
+ * @param callback Optional per-image progress callback (0-100), may be null
  */
-void image_cache_group(int group, int count);
+void image_cache_group(int group, int count, image_load_progress_callback callback);
 
 /**
  * Gets an image by id

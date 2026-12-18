@@ -72,10 +72,32 @@ static int load_startup_assets(void)
     return image_load_startup_assets(CLIMATE_CENTRAL, assets, count);
 }
 
+// Startup progress is allocated across phases so the bar advances smoothly
+// and monotonically from 0 to 100. The ranges below leave the tail of the bar
+// for the dialog-graphics cache and the file-cache scan that run after the
+// main, enemy, and font graphics are loaded.
+#define PROGRESS_GRAPHICS_END 70
+#define PROGRESS_ENEMY_END    77
+#define PROGRESS_FONT_END     90
+#define PROGRESS_CACHE_END    98
+// PROGRESS_CACHE_END..100 is the file-cache directory scan.
+
 // UI graphics (buttons, icons, panels, message popups) are stored as external
 // bitmaps that the engine would otherwise re-read and re-decode from the SD
 // card on every draw. Cache them all here, during startup, so the file dialog
 // and the first message popup draw from memory instead of stalling on I/O.
+// image_cache_group reports per-image progress, mapped into the
+// PROGRESS_FONT_END..PROGRESS_CACHE_END band of the startup bar.
+// Slice of the startup bar the current dialog-graphics group maps into.
+static int cache_progress_start;
+static int cache_progress_end;
+
+static void render_cache_group_progress(int progress)
+{
+    n3ds_bottom_screen_set_graphics_progress(
+        cache_progress_start + progress * (cache_progress_end - cache_progress_start) / 100);
+}
+
 static void cache_dialog_graphics(void)
 {
     static const struct { int group; int count; } groups[] = {
@@ -87,24 +109,32 @@ static void cache_dialog_graphics(void)
         {GROUP_PANEL_WINDOWS, 40},
         {GROUP_LABOR_PRIORITY_LOCK, 20}
     };
-    for (unsigned int i = 0; i < sizeof(groups) / sizeof(groups[0]); i++) {
-        image_cache_group(groups[i].group, groups[i].count);
+    const int group_count = (int) (sizeof(groups) / sizeof(groups[0]));
+    for (int i = 0; i < group_count; i++) {
+        // Map this group's 0-100 progress into its slice of the cache band.
+        cache_progress_start = PROGRESS_FONT_END
+            + (PROGRESS_CACHE_END - PROGRESS_FONT_END) * i / group_count;
+        cache_progress_end = PROGRESS_FONT_END
+            + (PROGRESS_CACHE_END - PROGRESS_FONT_END) * (i + 1) / group_count;
+        image_cache_group(groups[i].group, groups[i].count, render_cache_group_progress);
     }
 }
 
 static void render_graphics_loading_progress(int progress)
 {
-    n3ds_bottom_screen_set_graphics_progress(progress * 75 / 100);
+    n3ds_bottom_screen_set_graphics_progress(progress * PROGRESS_GRAPHICS_END / 100);
 }
 
 static void render_enemy_loading_progress(int progress)
 {
-    n3ds_bottom_screen_set_graphics_progress(75 + progress * 8 / 100);
+    n3ds_bottom_screen_set_graphics_progress(
+        PROGRESS_GRAPHICS_END + progress * (PROGRESS_ENEMY_END - PROGRESS_GRAPHICS_END) / 100);
 }
 
 static void render_font_loading_progress(int progress)
 {
-    n3ds_bottom_screen_set_graphics_progress(83 + progress * 14 / 100);
+    n3ds_bottom_screen_set_graphics_progress(
+        PROGRESS_ENEMY_END + progress * (PROGRESS_FONT_END - PROGRESS_ENEMY_END) / 100);
 }
 
 static void yield_graphics_loading(void)
@@ -215,15 +245,16 @@ int game_init(void)
     // bitmap cache while the loading screen is still up. Without this the
     // first file dialog and first message popup each stall while their
     // button/icon/panel bitmaps are read and expanded from the SD card.
+    // cache_dialog_graphics leaves the bar at PROGRESS_CACHE_END when done.
     cache_dialog_graphics();
-    n3ds_bottom_screen_set_graphics_progress(90);
 
     // The file cache (USE_FILE_CACHE) scans the SD card lazily on the first
     // directory listing, which stalls the first file dialog for seconds and
     // also slows down sound path resolution on first play. Warm the base
     // directory's cache here, while the loading screen is still up, so the
     // scan is not paid when the player opens a file dialog or hears the
-    // first sound effect.
+    // first sound effect. It is a single directory pass, so it fills the last
+    // band of the bar (PROGRESS_CACHE_END..100).
     platform_file_manager_cache_warm_base_dir();
     n3ds_bottom_screen_set_graphics_progress(100);
 #endif
