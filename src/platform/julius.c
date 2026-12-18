@@ -267,7 +267,13 @@ static void handle_window_event(SDL_WindowEvent *event, int *window_active)
 
         case SDL_WINDOWEVENT_SHOWN:
             SDL_Log("Window %u shown", (unsigned int) event->windowID);
-#ifdef USE_FILE_CACHE
+#if defined(USE_FILE_CACHE) && !defined(__3DS__)
+            // The 3DS SDL driver reports SHOWN once at startup, after
+            // game_init has already warmed the file cache; invalidating
+            // there would throw that warm scan away and make the first
+            // file dialog pay a fresh multi-second SD-card scan instead.
+            // Nothing else mounts the SD card mid-session either, so the
+            // cache stays valid for the whole run.
             platform_file_manager_cache_invalidate();
 #endif
             *window_active = 1;

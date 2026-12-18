@@ -197,7 +197,7 @@ int game_init(void)
     // directory's cache here, while the loading screen is still up, so the
     // scan is not paid when the player opens a file dialog or hears the
     // first sound effect.
-    platform_file_manager_cache_get_dir_info(".");
+    platform_file_manager_cache_warm_base_dir();
     n3ds_bottom_screen_set_graphics_progress(100);
 #endif
 

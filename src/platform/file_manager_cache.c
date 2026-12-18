@@ -19,35 +19,74 @@ enum {
 static dir_info *base_dir_info;
 static int stat_status;
 
-const dir_info *platform_file_manager_cache_get_dir_info(const char *dir)
+static void scan_dir(dir_info *info, const char *dir);
+
+static const dir_info *find_dir_info(const char *dir)
 {
-    dir_info *info = base_dir_info;
-    if (info) {
-        while (1) {
-            if (strcmp(info->name, dir) == 0) {
-                return info;
-            }
-            if (!info->next) {
-                break;
-            }
-            info = info->next;
+    for (dir_info *info = base_dir_info; info; info = info->next) {
+        if (strcmp(info->name, dir) == 0) {
+            return info;
         }
     }
-    DIR *d = opendir(dir);
-    if (!d) {
-        return 0;
+    return 0;
+}
+
+// "." and "" both name the base working directory. Cache entries are keyed
+// by the canonical key so a scan paid for one form serves the other, and
+// startup warming (which runs before any directory is known to open as ".")
+// is found by the first real listing.
+static const char *dir_key(const char *dir)
+{
+    if (strcmp(dir, ".") == 0) {
+        return "";
     }
-    if (!info) {
+    return dir;
+}
+
+const dir_info *platform_file_manager_cache_get_dir_info(const char *dir)
+{
+    const dir_info *existing = find_dir_info(dir_key(dir));
+    if (existing) {
+        return existing;
+    }
+    dir_info *info;
+    if (!base_dir_info) {
         info = malloc(sizeof(dir_info));
         base_dir_info = info;
+        info->next = 0;
     } else {
-        info->next = malloc(sizeof(dir_info));
-        info = info->next;
+        dir_info *tail = base_dir_info;
+        while (tail->next) {
+            tail = tail->next;
+        }
+        tail->next = malloc(sizeof(dir_info));
+        info = tail->next;
+        info->next = 0;
     }
-    strncpy(info->name, dir, FILE_NAME_MAX - 1);
+    scan_dir(info, dir);
+    if (info->name[0] == 0 && !info->first_file && info->next == 0) {
+        // opendir failed for the base directory; treat it as not found
+        // rather than caching an empty entry.
+        base_dir_info = info->next;
+        free(info);
+        return 0;
+    }
+    return info;
+}
+
+// Fills info with the contents of dir, keeping dir's canonical cache key
+// ("." and "" both name the base working directory).
+static void scan_dir(dir_info *info, const char *dir)
+{
+    const char *key = dir_key(dir);
+    strncpy(info->name, key, FILE_NAME_MAX - 1);
     info->name[FILE_NAME_MAX - 1] = 0;
     info->first_file = 0;
     info->next = 0;
+    DIR *d = opendir(*key ? key : ".");
+    if (!d) {
+        return;
+    }
     struct dirent *entry;
     file_info *file_item = 0;
     int dir_name_offset = 0;
@@ -108,7 +147,17 @@ const dir_info *platform_file_manager_cache_get_dir_info(const char *dir)
         file_item->type = type;
     }
     closedir(d);
-    return info;
+}
+
+void platform_file_manager_cache_warm_base_dir(void)
+{
+    if (base_dir_info) {
+        return;
+    }
+    dir_info *info = malloc(sizeof(dir_info));
+    base_dir_info = info;
+    info->next = 0;
+    scan_dir(info, "");
 }
 
 void platform_file_manager_cache_add_file_info(const char *filename)
