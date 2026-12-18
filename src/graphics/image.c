@@ -3,21 +3,16 @@
 #include "core/log.h"
 #include "graphics/graphics.h"
 #include "graphics/screen.h"
-#include <stdlib.h>
 #include <string.h>
 
 #ifdef __3DS__
 // FONT_MEDIUM_GREEN reuses FONT_NORMAL_GREEN's glyph bitmaps but draws them at
 // MEDIUM_GREEN_SCALE (60%) so bottom-screen dialogs fit more text. Font glyph
-// pixels in main_data are stored as RLE runs (the same format draw_compressed
-// decodes: a 255 run byte is followed by a transparency-skip count, any other
-// count byte is followed by that many concrete pixels), so this walks the runs
-// row by row and paints each source pixel into the output pixel that covers
-// it. At 60% the normal green font's +1,+1 highlight pass would overlap the
-// stroke and bleed past the glyph box, so the scaled glyph is single-tone in
-// the dark green; the scale can be raised if 60% proves too small.
+// pixels in main_data are raw uncompressed color_t with COLOR_SG2_TRANSPARENT
+// marking background pixels. The normal green font copies source pixel values
+// directly (DRAW_TYPE_NONE with transparency check), so this does the same at
+// reduced resolution using nearest-neighbour sampling.
 #define MEDIUM_GREEN_SCALE 60
-#define MEDIUM_GREEN_DARK 0x180800
 
 static void draw_scaled_letter(const image *img, const color_t *data, int x, int y)
 {
@@ -35,36 +30,18 @@ static void draw_scaled_letter(const image *img, const color_t *data, int x, int
     if (clip->clipped_pixels_left >= x_end) {
         return;
     }
-    // Decode each source row once (RLE run format), then paint the source
-    // pixels whose covering output column is visible.
-    color_t *row_buf = (color_t *) malloc((size_t) img->width * sizeof(color_t));
-    if (!row_buf) {
-        return;
-    }
     for (int oy = clip->clipped_pixels_top; oy < y_end; oy++) {
-        int x = 0;
-        while (x < img->width) {
-            color_t b = *data;
-            data++;
-            if (b == 255) {
-                x += *data;
-                data++;
-            } else {
-                for (color_t i = 0; i < b && x < img->width; i++, x++) {
-                    row_buf[x] = *data++;
-                }
-            }
-        }
+        int sy = oy * img->height / out_h;
+        const color_t *row = data + sy * img->width;
         color_t *dst = graphics_get_pixel(x + clip->clipped_pixels_left, y + oy);
-        for (int sx = clip->clipped_pixels_left; sx < x_end; sx++) {
-            int source_x = sx * img->width / out_w;
-            if (row_buf[source_x] != COLOR_SG2_TRANSPARENT) {
-                *dst = MEDIUM_GREEN_DARK;
+        for (int ox = clip->clipped_pixels_left; ox < x_end; ox++, dst++) {
+            int sx = ox * img->width / out_w;
+            color_t pixel = row[sx];
+            if (pixel != COLOR_SG2_TRANSPARENT) {
+                *dst = pixel;
             }
-            dst++;
         }
     }
-    free(row_buf);
 }
 #endif
 
