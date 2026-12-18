@@ -29,6 +29,13 @@ int text_draw_percentage(int value, int x_offset, int y_offset, font_t font);
 void text_draw_number_centered(int value, int x_offset, int y_offset, int box_width, font_t font);
 void text_draw_number_centered_prefix(
     int value, char prefix, int x_offset, int y_offset, int box_width, font_t font);
+
+#ifdef __3DS__
+// Draws the string with each glyph scaled up 2x horizontally and vertically
+// (bitmap fonts have no scaling, so the glyph masks are blitted blockwise).
+void text_draw_scaled_2x(
+    const uint8_t *str, int x_offset, int y_offset, font_t font, color_t color);
+#endif
 void text_draw_number_centered_colored(
     int value, int x_offset, int y_offset, int box_width, font_t font, color_t color);
 

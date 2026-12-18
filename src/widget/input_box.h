@@ -21,6 +21,7 @@ typedef struct {
  * @param box Input box
  */
 void input_box_start(input_box *box);
+void input_box_start_deferred(input_box *box);
 void input_box_pause(input_box *box);
 void input_box_resume(input_box *box);
 void input_box_stop(input_box *box);

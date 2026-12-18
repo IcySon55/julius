@@ -1,0 +1,39 @@
+diff --git a/src/video/n3ds/SDL_n3dsswkb.c b/src/video/n3ds/SDL_n3dsswkb.c
+--- a/src/video/n3ds/SDL_n3dsswkb.c
++++ b/src/video/n3ds/SDL_n3dsswkb.c
+@@ -24,6 +24,7 @@
+ #ifdef SDL_VIDEO_DRIVER_N3DS
+ 
+ #include <3ds.h>
++#include "SDL_hints.h"
+ 
+ #include "SDL_n3dsswkb.h"
+ 
+@@ -51,9 +52,25 @@
+ void N3DS_StartTextInput(_THIS)
+ {
+-    char buffer[BUFFER_SIZE];
++    char buffer[256] = { 0 };
++    const char *initial_text = SDL_GetHint("SDL_N3DS_TEXTINPUT_INITIAL");
+     SwkbdButton button_pressed;
++    SDL_strlcpy(buffer, initial_text ? initial_text : "", sizeof(buffer));
++    swkbdSetInitialText(&sw_keyboard, buffer);
++    if (!SDL_SetHint("SDL_N3DS_TEXTINPUT_INITIAL", "")) {
++        SDL_LogWarn(SDL_LOG_CATEGORY_VIDEO, "Unable to clear initial text input hint: %s", SDL_GetError());
++    }
+     button_pressed = swkbdInputText(&sw_keyboard, buffer, BUFFER_SIZE);
+     if (button_pressed == SWKBD_BUTTON_CONFIRM) {
+-        SDL_SendKeyboardText(buffer);
++        if (buffer[0]) {
++            SDL_SendKeyboardText(buffer);
++        } else {
++            SDL_Event event;
++            SDL_Window *window;
++            SDL_zero(event);
++            event.text.type = SDL_TEXTINPUT;
++            window = SDL_GetKeyboardFocus();
++            event.text.windowID = window ? SDL_GetWindowID(window) : 0;
++            SDL_PushEvent(&event);
++        }
+     }
+ }

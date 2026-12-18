@@ -144,6 +144,11 @@ static void draw_cancel_construction_button(void)
 
 void widget_city_draw_touch_buttons(void)
 {
+#ifdef __3DS__
+    // On the 3DS the pause and cancel-construction buttons live on the
+    // bottom screen, so the top screen stays clear.
+    return;
+#endif
     draw_pause_button();
     draw_cancel_construction_button();
 }

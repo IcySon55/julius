@@ -143,6 +143,18 @@ function install_sdl_3ds {
     else
       echo 'stick dead-zone/vsync patch does not apply (already upstream?) - skipping'
     fi
+    if git apply --check /tmp/sdl2-3ds/0003-n3ds-bottom-window-no-focus.patch 2>/dev/null
+    then
+      git apply /tmp/sdl2-3ds/0003-n3ds-bottom-window-no-focus.patch
+    else
+      echo 'bottom-window focus patch does not apply (already upstream?) - skipping'
+    fi
+    if git apply --check /tmp/sdl2-3ds/0004-n3ds-initial-text-input.patch 2>/dev/null
+    then
+      git apply /tmp/sdl2-3ds/0004-n3ds-initial-text-input.patch
+    else
+      echo 'initial-text input patch does not apply (already upstream?) - skipping'
+    fi
     cd /tmp
     source /opt/devkitpro/3dsvars.sh
     arm-none-eabi-cmake -S SDL2-$SDL_VERSION -B build-sdl2 -DCMAKE_BUILD_TYPE=Release \

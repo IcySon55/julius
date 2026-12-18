@@ -14,6 +14,15 @@ void input_box_start(input_box *box)
             box->height_blocks * BLOCK_SIZE);
 }
 
+void input_box_start_deferred(input_box *box)
+{
+    int text_width = (box->width_blocks - 2) * BLOCK_SIZE;
+    keyboard_start_capture_deferred(box->text, box->text_length, box->allow_punctuation, text_width, box->font);
+    system_keyboard_set_input_rect(box->x, box->y,
+            box->width_blocks * BLOCK_SIZE,
+            box->height_blocks * BLOCK_SIZE);
+}
+
 void input_box_pause(input_box *box)
 {
     keyboard_pause_capture();
@@ -62,10 +71,18 @@ int input_box_handle_mouse(const mouse *m, const input_box *box)
         return 0;
     }
     int selected = is_mouse_inside_input(m, box);
+#ifdef __3DS__
+    if (selected) {
+        keyboard_resume_capture();
+    } else {
+        keyboard_pause_capture();
+    }
+#else
     if (selected) {
         system_keyboard_show();
     } else {
         system_keyboard_hide();
     }
+#endif
     return selected;
 }

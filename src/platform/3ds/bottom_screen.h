@@ -1,0 +1,29 @@
+#ifndef PLATFORM_3DS_BOTTOM_SCREEN_H
+#define PLATFORM_3DS_BOTTOM_SCREEN_H
+
+#ifdef __3DS__
+
+#include "SDL.h"
+
+typedef void (*n3ds_bottom_screen_menu_callback)(int button, int param);
+typedef void (*n3ds_bottom_screen_dialog_callback)(int accepted);
+
+void n3ds_bottom_screen_show_main_menu(n3ds_bottom_screen_menu_callback callback);
+int n3ds_bottom_screen_show_quit_dialog(
+    int title_group, int title_id, int message_id, n3ds_bottom_screen_dialog_callback callback);
+void n3ds_bottom_screen_hide_quit_dialog(void);
+void n3ds_bottom_screen_show_graphics_loading(void);
+void n3ds_bottom_screen_set_graphics_progress(int progress);
+void n3ds_bottom_screen_hide_graphics_loading(void);
+void n3ds_bottom_screen_hide_main_menu(void);
+int n3ds_bottom_screen_main_menu_active(void);
+void n3ds_bottom_screen_show_city(void);
+void n3ds_bottom_screen_hide_city(void);
+int n3ds_bottom_screen_city_active(void);
+int n3ds_bottom_screen_owns_window_id(Uint32 window_id);
+int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 event_type);
+void n3ds_bottom_screen_render(void);
+void n3ds_bottom_screen_shutdown(void);
+
+#endif // __3DS__
+#endif // PLATFORM_3DS_BOTTOM_SCREEN_H

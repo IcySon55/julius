@@ -13,8 +13,8 @@
 
 /*
  * The SDL2 n3ds driver exposes two displays: the top screen (index 0) and the
- * bottom touchscreen (index 1). Julius renders to the top screen and uses the
- * bottom screen as a touchpad.
+ * bottom touchscreen (index 1). The main-menu controls are rendered on the
+ * bottom screen; elsewhere it remains available for touchpad input.
  *
  * The top panel is physically 800x240. Stereoscopic 3D splits it into two
  * 400x240 images; libctru's wide mode instead uses all 800 columns for a single

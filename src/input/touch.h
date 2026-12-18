@@ -22,6 +22,7 @@ typedef struct {
     int has_started;
     int has_moved;
     int has_ended;
+    int is_bottom_screen;
     touch_coords start_point;
     touch_coords current_point;
     touch_coords previous_frame_point;
@@ -44,9 +45,11 @@ int touch_get_scroll(void);
 void reset_touches(int reset_old_touch);
 
 int touch_create(touch_coords start_coords, time_millis start_time);
+void touch_set_bottom_screen(int index, int is_bottom);
 void touch_move(int index, touch_coords current_coords, time_millis current_time);
 void touch_end(int index, time_millis current_time);
 int touch_in_use(int index);
+int touch_is_bottom_screen(int index);
 
 int touch_to_mouse(void);
 

@@ -36,7 +36,7 @@ static void init(void)
     setting_clear_personal_savings();
     scenario_settings_init();
     string_copy(lang_get_string(9, 5), player_name, PLAYER_NAME_LENGTH);
-    input_box_start(&player_name_input);
+    input_box_start_deferred(&player_name_input);
 }
 
 static void draw_background(void)

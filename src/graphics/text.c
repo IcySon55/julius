@@ -312,6 +312,77 @@ static int number_to_string(uint8_t *str, int value, char prefix, const char *po
     return offset;
 }
 
+#ifdef __3DS__
+// Blits one glyph doubled in both dimensions. Font glyphs are 1-bit masks
+// (COLOR_SG2_TRANSPARENT marks background pixels); mirroring the engine's
+// DRAW_TYPE_SET rendering, every visible pixel takes the solid fill color.
+static void image_draw_letter_2x(font_t font, int letter_id, int x, int y, color_t color)
+{
+    const image *img = image_letter(letter_id);
+    const color_t *data = image_data_letter(letter_id);
+    if (!img || !data) {
+        return;
+    }
+    int width = img->width;
+    int height = img->height;
+    if (img->draw.is_fully_compressed) {
+        // RLE: a run length (255 = skip-next-bytes transparent run) per row.
+        for (int yy = 0; yy < height; yy++) {
+            int xx = 0;
+            while (xx < width) {
+                int run = *data++;
+                if (run == 255) {
+                    xx += *data++;
+                    continue;
+                }
+                for (int i = 0; i < run; i++, xx++) {
+                    if (*data++ != COLOR_SG2_TRANSPARENT) {
+                        *graphics_get_pixel(x + xx * 2, y + yy * 2) = color;
+                        *graphics_get_pixel(x + xx * 2 + 1, y + yy * 2) = color;
+                        *graphics_get_pixel(x + xx * 2, y + yy * 2 + 1) = color;
+                        *graphics_get_pixel(x + xx * 2 + 1, y + yy * 2 + 1) = color;
+                    }
+                }
+            }
+        }
+    } else {
+        for (int yy = 0; yy < height; yy++) {
+            for (int xx = 0; xx < width; xx++) {
+                if (data[yy * width + xx] != COLOR_SG2_TRANSPARENT) {
+                    *graphics_get_pixel(x + xx * 2, y + yy * 2) = color;
+                    *graphics_get_pixel(x + xx * 2 + 1, y + yy * 2) = color;
+                    *graphics_get_pixel(x + xx * 2, y + yy * 2 + 1) = color;
+                    *graphics_get_pixel(x + xx * 2 + 1, y + yy * 2 + 1) = color;
+                }
+            }
+        }
+    }
+}
+
+void text_draw_scaled_2x(const uint8_t *str, int x, int y, font_t font, color_t color)
+{
+    const font_definition *def = font_definition_for(font);
+    int length = string_length(str);
+    int current_x = x;
+    while (length > 0) {
+        int num_bytes = 1;
+        if (*str >= ' ') {
+            int letter_id = font_letter_id(def, str, &num_bytes);
+            if (*str == ' ' || *str == '_' || letter_id < 0) {
+                current_x += 2 * def->space_width;
+            } else {
+                const image *img = image_letter(letter_id);
+                int height = def->image_y_offset(*str, img->height, def->line_height);
+                image_draw_letter_2x(def->font, letter_id, current_x, y - height, color);
+                current_x += 2 * (def->letter_spacing + img->width);
+            }
+        }
+        str += num_bytes;
+        length -= num_bytes;
+    }
+}
+#endif
+
 int text_draw_number(int value, char prefix, const char *postfix, int x_offset, int y_offset, font_t font)
 {
     uint8_t str[NUMBER_BUFFER_LENGTH];

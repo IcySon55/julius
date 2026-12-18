@@ -34,6 +34,7 @@ void mouse_set_from_touch(const touch *first, const touch *last)
 {
     data.x = first->current_point.x;
     data.y = first->current_point.y;
+    data.is_bottom_screen = first->is_bottom_screen;
     data.scrolled = touch_get_scroll();
     data.is_inside_window = !first->has_ended;
     data.is_touch = 1;

@@ -31,6 +31,7 @@ typedef enum {
 typedef struct {
     int x; /**< Global position X */
     int y; /**< Global position Y */
+    int is_bottom_screen; /**< On 3DS: touch originated on the bottom screen */
     scroll_state scrolled; /**< Scroll state (up/down/none) */
     mouse_button left; /**< Left mouse button */
     mouse_button right; /**< Right mouse button */

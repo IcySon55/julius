@@ -146,6 +146,7 @@ int touch_create(touch_coords start_coords, time_millis start_time)
         t->in_use = 1;
         t->has_started = 1;
         t->has_ended = 0;
+        t->is_bottom_screen = 0;
         t->start_point = start_coords;
         t->current_point = start_coords;
         t->previous_frame_point = start_coords;
@@ -158,9 +159,22 @@ int touch_create(touch_coords start_coords, time_millis start_time)
     return index;
 }
 
+void touch_set_bottom_screen(int index, int is_bottom)
+{
+    if (index >= 0 && index < MAX_ACTIVE_TOUCHES) {
+        data.finger[index].is_bottom_screen = is_bottom;
+    }
+}
+
 int touch_in_use(int index)
 {
     return index >= 0 && index < MAX_ACTIVE_TOUCHES && data.finger[index].in_use;
+}
+
+int touch_is_bottom_screen(int index)
+{
+    return index >= 0 && index < MAX_ACTIVE_TOUCHES && data.finger[index].in_use &&
+        data.finger[index].is_bottom_screen;
 }
 
 void touch_move(int index, touch_coords current_coords, time_millis current_time)

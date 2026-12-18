@@ -19,6 +19,10 @@ static struct {
     int max_length;
     int allow_punctuation;
 
+#ifdef __3DS__
+    int replace_next_text;
+#endif
+
     int viewport_start;
     int viewport_end;
     int viewport_cursor_position;
@@ -26,6 +30,19 @@ static struct {
     int box_width;
     font_t font;
 } data;
+
+static void set_keyboard_initial_text(const uint8_t *text)
+{
+#ifdef __3DS__
+    char initial_text[1024] = "";
+    if (text) {
+        encoding_to_utf8(text, initial_text, (int) sizeof(initial_text), encoding_system_uses_decomposed());
+    }
+    system_keyboard_set_initial_text(initial_text);
+#else
+    (void) text;
+#endif
+}
 
 static int get_char_bytes(const uint8_t *str)
 {
@@ -102,7 +119,8 @@ static void update_viewport(int has_changed)
     data.viewport_cursor_position = data.cursor_position;
 }
 
-void keyboard_start_capture(uint8_t *text, int max_length, int allow_punctuation, int box_width, font_t font)
+static void keyboard_start_capture_internal(uint8_t *text, int max_length, int allow_punctuation,
+    int box_width, font_t font, int start_text_input)
 {
     data.capture = 1;
     data.text = text;
@@ -114,7 +132,27 @@ void keyboard_start_capture(uint8_t *text, int max_length, int allow_punctuation
     data.box_width = box_width;
     data.font = font;
     update_viewport(1);
+#ifdef __3DS__
+    data.replace_next_text = 1;
+    if (start_text_input) {
+        set_keyboard_initial_text(data.text);
+        system_start_text_input();
+    }
+#else
+    (void) start_text_input;
+    set_keyboard_initial_text(data.text);
     system_start_text_input();
+#endif
+}
+
+void keyboard_start_capture(uint8_t *text, int max_length, int allow_punctuation, int box_width, font_t font)
+{
+    keyboard_start_capture_internal(text, max_length, allow_punctuation, box_width, font, 1);
+}
+
+void keyboard_start_capture_deferred(uint8_t *text, int max_length, int allow_punctuation, int box_width, font_t font)
+{
+    keyboard_start_capture_internal(text, max_length, allow_punctuation, box_width, font, 0);
 }
 
 void keyboard_refresh(void)
@@ -127,12 +165,19 @@ void keyboard_refresh(void)
 void keyboard_resume_capture(void)
 {
     data.capture = 1;
+#ifdef __3DS__
+    data.replace_next_text = 1;
+#endif
+    set_keyboard_initial_text(data.text);
     system_start_text_input();
 }
 
 void keyboard_pause_capture(void)
 {
     data.capture = 0;
+#ifdef __3DS__
+    data.replace_next_text = 0;
+#endif
     system_keyboard_hide();
     system_stop_text_input();
 }
@@ -145,6 +190,9 @@ void keyboard_stop_capture(void)
     data.length = 0;
     data.max_length = 0;
     data.accepted = 0;
+#ifdef __3DS__
+    data.replace_next_text = 0;
+#endif
     system_keyboard_hide();
     system_stop_text_input();
 }
@@ -153,6 +201,10 @@ void keyboard_start_capture_numeric(void (*callback)(int))
 {
     data.capture_numeric = 1;
     data.capture_numeric_callback = callback;
+#ifdef __3DS__
+    data.replace_next_text = 0;
+#endif
+    set_keyboard_initial_text(0);
     system_start_text_input();
 }
 
@@ -372,6 +424,16 @@ void keyboard_text(const char *text_utf8)
     if (!data.capture) {
         return;
     }
+
+#ifdef __3DS__
+    if (data.replace_next_text) {
+        data.replace_next_text = 0;
+        data.text[0] = 0;
+        data.length = 0;
+        data.cursor_position = 0;
+        update_viewport(1);
+    }
+#endif
 
     uint8_t internal_char[100];
     encoding_from_utf8(text_utf8, internal_char, 100);

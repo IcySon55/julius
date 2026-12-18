@@ -7,6 +7,17 @@
 
 static SDL_FingerID touch_id[MAX_ACTIVE_TOUCHES];
 
+static int is_bottom_screen_touch(const SDL_TouchFingerEvent *event)
+{
+#ifdef __3DS__
+    // The bottom touchscreen controls the minimap and buttons; the top screen
+    // keeps the stylus cursor for map interaction
+    return event->touchId == 1;
+#else
+    return 0;
+#endif
+}
+
 #ifdef __APPLE__
 static SDL_TouchID trackpad_id;
 #endif
@@ -48,6 +59,7 @@ void platform_touch_start(SDL_TouchFingerEvent *event)
     int index = touch_create(get_touch_coordinates(event->x, event->y), event->timestamp);
     if (index != MAX_ACTIVE_TOUCHES) {
         touch_id[index] = event->fingerId;
+        touch_set_bottom_screen(index, is_bottom_screen_touch(event));
     }
 }
 

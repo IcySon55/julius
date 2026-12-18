@@ -241,6 +241,7 @@ elseif (${TARGET_PLATFORM} STREQUAL "n3ds")
     set(PLATFORM_FILES
         ${PLATFORM_FILES}
         ${PROJECT_SOURCE_DIR}/src/platform/3ds/3ds.c
+        ${PROJECT_SOURCE_DIR}/src/platform/3ds/bottom_screen.c
         ${PROJECT_SOURCE_DIR}/src/platform/3ds/3ds_trace.c
     )
 elseif (${TARGET_PLATFORM} STREQUAL "android")
@@ -846,6 +847,9 @@ else()
 
     include_directories(SYSTEM "ext/png")
     target_sources(${SHORT_NAME} PRIVATE "${PNG_FILES}" "${ZLIB_FILES}")
+    # The emulator 3DSX variant is defined later (it needs the 3DS section);
+    # remember the sources so it can pick them up there.
+    set(N3DS_EXTRA_LINK_SOURCES "${PNG_FILES}" "${ZLIB_FILES}")
 endif()
 
 if(${TARGET_PLATFORM} STREQUAL "vita")
@@ -968,6 +972,34 @@ elseif(NINTENDO_3DS)
         OUTPUT ${SHORT_NAME}.3dsx
         SMDH ${SHORT_NAME}.smdh
     )
+
+    # The 3DSX is built twice: the normal wide-mode build for hardware, and an
+    # emulator build with wide mode disabled (some emulators composite the
+    # 800-pixel wide framebuffer incorrectly, and the console model cannot be
+    # forced to Old 2DS, the SDL wide-mode fallback trigger). Both link against
+    # the same object library; only the wide-mode define differs.
+    add_executable(${SHORT_NAME}_emu ${SOURCE_FILES} ${N3DS_EXTRA_LINK_SOURCES})
+    set_target_properties(${SHORT_NAME}_emu PROPERTIES
+        OUTPUT_NAME ${SHORT_NAME}-emu
+    )
+    target_compile_definitions(${SHORT_NAME}_emu PRIVATE N3DS_NO_WIDE_SCREEN)
+    target_link_libraries(${SHORT_NAME}_emu PkgConfig::SDL2)
+    if(PNG_FOUND)
+        target_link_libraries(${SHORT_NAME}_emu ${PNG_LIBRARIES})
+    endif()
+    if(N3DS_EXIT_TRACE)
+        target_compile_definitions(${SHORT_NAME}_emu PRIVATE N3DS_EXIT_TRACE)
+        set_target_properties(${SHORT_NAME}_emu PROPERTIES LINK_FLAGS "${N3DS_TRACE_LINK_FLAGS}")
+    endif()
+
+    # ctr_create_3dsx names its target "<name>_3dsx" and marks it ALL; use a
+    # distinct name so both 3DSX variants build together.
+    ctr_create_3dsx(${SHORT_NAME}_emux
+        TARGET ${SHORT_NAME}_emu
+        OUTPUT ${SHORT_NAME}-emu.3dsx
+        SMDH ${SHORT_NAME}.smdh
+    )
+    add_dependencies(${SHORT_NAME}_3dsx ${SHORT_NAME}_emux)
 
     # Optional CIA packaging. makerom and bannertool are not part of devkitPro's
     # package repository, so the CI job downloads them and points these at the

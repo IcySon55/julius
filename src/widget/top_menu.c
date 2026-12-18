@@ -195,6 +195,55 @@ static void top_menu_window_show(void)
     window_show(&window);
 }
 
+void widget_top_menu_init(void)
+{
+    init();
+}
+
+int widget_top_menu_item_info(int menu_id, int visible_index, int *text_group, int *text_number)
+{
+    if (menu_id < 1 || menu_id > 4) {
+        return 0;
+    }
+    menu_bar_item *m = &menu[menu_id - 1];
+    int counted = 0;
+    for (int i = 0; i < m->num_items; i++) {
+        if (m->items[i].hidden) {
+            continue;
+        }
+        if (counted == visible_index) {
+            if (text_group) {
+                *text_group = m->items[i].text_group;
+            }
+            if (text_number) {
+                *text_number = m->items[i].text_number;
+            }
+            return 1;
+        }
+        counted++;
+    }
+    return 0;
+}
+
+void widget_top_menu_item_activate(int menu_id, int visible_index)
+{
+    if (menu_id < 1 || menu_id > 4) {
+        return;
+    }
+    menu_bar_item *m = &menu[menu_id - 1];
+    int counted = 0;
+    for (int i = 0; i < m->num_items; i++) {
+        if (m->items[i].hidden) {
+            continue;
+        }
+        if (counted == visible_index) {
+            m->items[i].left_click_handler(m->items[i].parameter);
+            return;
+        }
+        counted++;
+    }
+}
+
 static void refresh_background(void)
 {
     int block_width = 24;

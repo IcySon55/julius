@@ -138,21 +138,19 @@ feels when driven from the circle pad.
  
  int SDL_N3DS_CreateWindowFramebuffer(_THIS, SDL_Window *window, Uint32 *format, void **pixels, int *pitch)
  {
-@@ -76,6 +92,13 @@
+@@ -76,6 +92,11 @@
          return SDL_SetError("%s: Unable to get the window surface.", __func__);
      }
  
-+    /*
-+     * Wait for the start of a frame before touching the back buffer, so the
-+     * copy has a whole frame of budget and the swap below presents cleanly at
-+     * the following vblank.
-+     */
-+    WaitForVBlankIfEnabled();
++    /* The top-screen present owns frame pacing; the bottom follows it. */
++    if (drv_data->screen == GFX_TOP) {
++        WaitForVBlankIfEnabled();
++    }
 +
      /* Get the N3DS internal framebuffer and its size */
      framebuffer = gfxGetFramebuffer(drv_data->screen, GFX_LEFT, &width, &height);
      bufsize = width * height * 4;
-@@ -151,6 +174,17 @@
+@@ -151,6 +172,17 @@
  }
  
  SDL_FORCE_INLINE void

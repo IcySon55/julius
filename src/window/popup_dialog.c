@@ -7,6 +7,9 @@
 #include "graphics/panel.h"
 #include "graphics/window.h"
 #include "input/input.h"
+#ifdef __3DS__
+#include "platform/3ds/bottom_screen.h"
+#endif
 
 #define GROUP 5
 
@@ -29,6 +32,9 @@ static struct {
     int ok_clicked;
     void (*close_func)(int accepted);
     int has_buttons;
+#ifdef __3DS__
+    int bottom_screen;
+#endif
 } data;
 
 static int init(popup_dialog_type type, int custom_text_group, int custom_text_id,
@@ -44,11 +50,19 @@ static int init(popup_dialog_type type, int custom_text_group, int custom_text_i
     data.ok_clicked = 0;
     data.close_func = close_func;
     data.has_buttons = has_ok_cancel_buttons;
+#ifdef __3DS__
+    data.bottom_screen = 0;
+#endif
     return 1;
 }
 
 static void draw_background(void)
 {
+#ifdef __3DS__
+    if (data.bottom_screen) {
+        return;
+    }
+#endif
     window_draw_underlying_window();
     graphics_in_dialog();
     outer_panel_draw(80, 80, 30, 10);
@@ -68,6 +82,11 @@ static void draw_background(void)
 
 static void draw_foreground(void)
 {
+#ifdef __3DS__
+    if (data.bottom_screen) {
+        return;
+    }
+#endif
     graphics_in_dialog();
     if (data.has_buttons) {
         image_buttons_draw(80, 80, buttons, 2);
@@ -79,6 +98,18 @@ static void draw_foreground(void)
 
 static void handle_input(const mouse *m, const hotkeys *h)
 {
+#ifdef __3DS__
+    if (data.bottom_screen) {
+        if (input_go_back_requested(m, h)) {
+            window_go_back();
+            n3ds_bottom_screen_hide_quit_dialog();
+            data.close_func(0);
+        } else if (h->enter_pressed) {
+            confirm();
+        }
+        return;
+    }
+#endif
     if (data.has_buttons && image_buttons_handle_mouse(mouse_in_dialog(m), 80, 80, buttons, 2, 0)) {
         return;
     }
@@ -99,19 +130,46 @@ static void button_ok(int param1, int param2)
 static void button_cancel(int param1, int param2)
 {
     window_go_back();
+#ifdef __3DS__
+    if (data.type == POPUP_DIALOG_QUIT) {
+        n3ds_bottom_screen_hide_quit_dialog();
+    }
+#endif
     data.close_func(0);
 }
 
 static void confirm(void)
 {
     window_go_back();
+#ifdef __3DS__
+    if (data.type == POPUP_DIALOG_QUIT) {
+        n3ds_bottom_screen_hide_quit_dialog();
+    }
+#endif
     data.close_func(1);
 }
+
+#ifdef __3DS__
+static void quit_dialog_touch(int accepted)
+{
+    if (accepted) {
+        confirm();
+    } else {
+        button_cancel(0, 0);
+    }
+}
+#endif
 
 void window_popup_dialog_show(popup_dialog_type type,
         void (*close_func)(int accepted), int has_ok_cancel_buttons)
 {
     if (init(type, 0, 0, close_func, has_ok_cancel_buttons)) {
+#ifdef __3DS__
+        if (type == POPUP_DIALOG_QUIT) {
+            data.bottom_screen = n3ds_bottom_screen_show_quit_dialog(
+                GROUP, type, type + 1, quit_dialog_touch);
+        }
+#endif
         window_type window = {
             WINDOW_POPUP_DIALOG,
             draw_background,

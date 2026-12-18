@@ -96,6 +96,12 @@ const char *system_keyboard_key_modifier_name(key_modifier_type modifier);
 void system_keyboard_set_input_rect(int x, int y, int width, int height);
 
 /**
+ * Sets the current text to seed the platform software keyboard
+ * @param text UTF-8 input text
+ */
+void system_keyboard_set_initial_text(const char *text);
+
+/**
  * Show the virtual keyboard
  */
 void system_keyboard_show(void);

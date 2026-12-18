@@ -1,0 +1,20 @@
+diff --git a/src/video/n3ds/SDL_n3dsvideo.c b/src/video/n3ds/SDL_n3dsvideo.c
+--- a/src/video/n3ds/SDL_n3dsvideo.c
++++ b/src/video/n3ds/SDL_n3dsvideo.c
+@@ -276,12 +276,15 @@ static int N3DS_CreateWindow(_THIS, SDL_Window *window)
+ {
++    SDL_VideoData *driverdata = (SDL_VideoData *)_this->driverdata;
+     DisplayDriverData *display_data;
+     SDL_WindowData *window_data = (SDL_WindowData *)SDL_calloc(1, sizeof(SDL_WindowData));
+     if (!window_data) {
+         return SDL_OutOfMemory();
+     }
+     display_data = (DisplayDriverData *)SDL_GetDisplayDriverData(window->display_index);
+     window_data->screen = display_data->screen;
+     window->driverdata = window_data;
+-    SDL_SetKeyboardFocus(window);
++    if (window->display_index == driverdata->top_display) {
++        SDL_SetKeyboardFocus(window);
++    }
+     return 0;
+ }

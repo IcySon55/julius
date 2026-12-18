@@ -3,6 +3,8 @@
 
 #include "core/dir.h"
 
+typedef void (*io_read_yield_callback)(void);
+
 /**
  * @file
  * I/O functions.
@@ -17,6 +19,18 @@
  * @return Number of bytes read
  */
 int io_read_file_into_buffer(const char *filepath, int localizable, void *buffer, int max_size);
+
+/**
+ * Reads a file in chunks, yielding between chunks
+ * @param filepath File to read
+ * @param localizable Whether the file may be localized (see core/dir.h)
+ * @param buffer Buffer to read into
+ * @param max_size Max size to read
+ * @param yield_callback Called after each chunk is read
+ * @return Number of bytes read
+ */
+int io_read_file_into_buffer_chunked(
+    const char *filepath, int localizable, void *buffer, int max_size, io_read_yield_callback yield_callback);
 
 /**
  * Reads part of the file into the buffer

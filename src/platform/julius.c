@@ -29,6 +29,7 @@
 #include <stdlib.h>
 
 #include "platform/3ds/3ds.h"
+#include "platform/3ds/bottom_screen.h"
 #include "platform/3ds/3ds_trace.h"
 #include "platform/android/android.h"
 #include "platform/emscripten/emscripten.h"
@@ -205,6 +206,9 @@ static void run_and_draw(void)
     }
     platform_screen_update();
     platform_screen_render();
+#ifdef __3DS__
+    n3ds_bottom_screen_render();
+#endif
 }
 #else
 static void run_and_draw(void)
@@ -216,6 +220,9 @@ static void run_and_draw(void)
 
     platform_screen_update();
     platform_screen_render();
+#ifdef __3DS__
+    n3ds_bottom_screen_render();
+#endif
 }
 #endif
 
@@ -276,6 +283,12 @@ static void handle_event(SDL_Event *event)
 {
     switch (event->type) {
         case SDL_WINDOWEVENT:
+#ifdef __3DS__
+            // The bottom window's size and focus events must not affect the top screen.
+            if (n3ds_bottom_screen_owns_window_id(event->window.windowID)) {
+                break;
+            }
+#endif
             handle_window_event(&event->window, &data.active);
             break;
         case SDL_KEYDOWN:
@@ -288,33 +301,68 @@ static void handle_event(SDL_Event *event)
             platform_handle_text(&event->text);
             break;
         case SDL_MOUSEMOTION:
+#ifdef __3DS__
+            if (n3ds_bottom_screen_owns_window_id(event->motion.windowID)) {
+                break;
+            }
+#endif
             if (event->motion.which != SDL_TOUCH_MOUSEID && !SDL_GetRelativeMouseMode()) {
                 mouse_set_position(event->motion.x, event->motion.y);
             }
             break;
         case SDL_MOUSEBUTTONDOWN:
+#ifdef __3DS__
+            if (n3ds_bottom_screen_owns_window_id(event->button.windowID)) {
+                break;
+            }
+#endif
             if (event->button.which != SDL_TOUCH_MOUSEID) {
                 handle_mouse_button(&event->button, 1);
             }
             break;
         case SDL_MOUSEBUTTONUP:
+#ifdef __3DS__
+            if (n3ds_bottom_screen_owns_window_id(event->button.windowID)) {
+                break;
+            }
+#endif
             if (event->button.which != SDL_TOUCH_MOUSEID) {
                 handle_mouse_button(&event->button, 0);
             }
             break;
         case SDL_MOUSEWHEEL:
+#ifdef __3DS__
+            if (n3ds_bottom_screen_owns_window_id(event->wheel.windowID)) {
+                break;
+            }
+#endif
             if (event->wheel.which != SDL_TOUCH_MOUSEID) {
                 mouse_set_scroll(event->wheel.y > 0 ? SCROLL_UP : event->wheel.y < 0 ? SCROLL_DOWN : SCROLL_NONE);
             }
             break;
 
         case SDL_FINGERDOWN:
+#ifdef __3DS__
+            if (n3ds_bottom_screen_handle_touch(&event->tfinger, event->type)) {
+                break;
+            }
+#endif
             platform_touch_start(&event->tfinger);
             break;
         case SDL_FINGERMOTION:
+#ifdef __3DS__
+            if (n3ds_bottom_screen_handle_touch(&event->tfinger, event->type)) {
+                break;
+            }
+#endif
             platform_touch_move(&event->tfinger);
             break;
         case SDL_FINGERUP:
+#ifdef __3DS__
+            if (n3ds_bottom_screen_handle_touch(&event->tfinger, event->type)) {
+                break;
+            }
+#endif
             platform_touch_end(&event->tfinger);
             break;
 
@@ -373,6 +421,9 @@ static void teardown(void)
     n3ds_trace("teardown: game_exit");
     game_exit();
     n3ds_trace("teardown: platform_screen_destroy");
+#ifdef __3DS__
+    n3ds_bottom_screen_shutdown();
+#endif
     platform_screen_destroy();
     n3ds_trace("teardown: SDL_Quit");
     SDL_Quit();
@@ -429,8 +480,12 @@ static int init_sdl(void)
     SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
 #endif
 #ifdef __3DS__
-    // Use all 800 physical columns of the top screen; see platform/3ds/3ds.h
+    // Use all 800 physical columns of the top screen; see platform/3ds/3ds.h.
+    // N3DS_NO_WIDE_SCREEN disables it for emulator testing, where the console
+    // model cannot be forced to Old 2DS (the SDL fallback trigger).
+#ifndef N3DS_NO_WIDE_SCREEN
     SDL_SetHint("SDL_N3DS_WIDE_SCREEN", "1");
+#endif
 #endif
 
     if (SDL_Init(SDL_INIT_AUDIO | SDL_INIT_VIDEO | SDL_INIT_JOYSTICK) != 0) {

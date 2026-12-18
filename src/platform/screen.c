@@ -8,6 +8,7 @@
 #include "graphics/screen.h"
 #include "input/cursor.h"
 #include "platform/3ds/3ds.h"
+#include "platform/3ds/bottom_screen.h"
 #include "platform/android/android.h"
 #include "platform/cursor.h"
 #include "platform/switch/switch.h"
@@ -542,7 +543,13 @@ void platform_screen_update(void)
 #endif
     SDL_RenderCopy(SDL.renderer, SDL.texture, NULL, NULL);
 #ifdef PLATFORM_USE_SOFTWARE_CURSOR
+#ifdef __3DS__
+    if (!n3ds_bottom_screen_main_menu_active()) {
+        draw_software_mouse_cursor();
+    }
+#else
     draw_software_mouse_cursor();
+#endif
 #endif
 }
 

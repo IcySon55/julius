@@ -300,10 +300,15 @@ void widget_minimap_draw(int x_offset, int y_offset, int width, int height, int 
         } else {
             draw_using_cache(x_offset, y_offset, width, height);
         }
+        // The border lines are drawn outside the minimap rect; the 3DS bottom
+        // screen relies on the backdrop showing through around the diamond,
+        // so skip them there.
+#ifndef __3DS__
         graphics_draw_horizontal_line(x_offset - 1, x_offset - 1 + width, y_offset - 1, COLOR_MINIMAP_DARK);
         graphics_draw_vertical_line(x_offset - 1, y_offset, y_offset + height, COLOR_MINIMAP_DARK);
         graphics_draw_vertical_line(x_offset - 1 + width, y_offset,
             y_offset + height, COLOR_MINIMAP_LIGHT);
+#endif
     }
 }
 

@@ -397,7 +397,14 @@ static void set_viewport(int x_offset, int y_offset, int width, int height)
 {
     data.viewport.x = x_offset;
     data.viewport.y = y_offset;
+#ifdef __3DS__
+    // The 3DS top screen shows the whole canvas, so every column must be inside
+    // the clip rectangle: with the -2 below the rightmost columns would never be
+    // redrawn and show stale pixels after scrolling.
+    data.viewport.width_pixels = width;
+#else
     data.viewport.width_pixels = width - 2;
+#endif
     data.viewport.height_pixels = height;
     data.viewport.width_tiles = width / TILE_WIDTH_PIXELS;
     data.viewport.height_tiles = height / HALF_TILE_HEIGHT_PIXELS;
@@ -405,12 +412,22 @@ static void set_viewport(int x_offset, int y_offset, int width, int height)
 
 static void set_viewport_with_sidebar(void)
 {
+#ifdef __3DS__
+    // On the 3DS the sidebar lives on the bottom screen, so the top screen is clear
+    set_viewport(0, 0, data.screen_width, data.screen_height);
+#else
     set_viewport(0, TOP_MENU_HEIGHT, data.screen_width - 160, data.screen_height - TOP_MENU_HEIGHT);
+#endif
 }
 
 static void set_viewport_without_sidebar(void)
 {
+#ifdef __3DS__
+    // On the 3DS the sidebar lives on the bottom screen, so the top screen is clear
+    set_viewport(0, 0, data.screen_width, data.screen_height);
+#else
     set_viewport(0, TOP_MENU_HEIGHT, data.screen_width - 40, data.screen_height - TOP_MENU_HEIGHT);
+#endif
 }
 
 void city_view_set_viewport(int screen_width, int screen_height)

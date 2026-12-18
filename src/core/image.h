@@ -44,10 +44,33 @@ typedef struct {
     } draw;
 } image;
 
+typedef struct {
+    int group;
+    int offset;
+} image_startup_asset;
+
+typedef void (*image_load_progress_callback)(int percentage);
+typedef void (*image_load_yield_callback)(void);
+
 /**
  * Initializes the image system
  */
 int image_init(void);
+
+/**
+ * Sets an optional callback to yield while reading and expanding image data
+ * @param callback Callback invoked between chunks of image work
+ */
+void image_set_load_yield_callback(image_load_yield_callback callback);
+
+/**
+ * Loads only the specified images from the main graphics index
+ * @param climate_id Climate whose graphics contain the assets
+ * @param assets Image group and offset pairs to load
+ * @param count Number of assets
+ * @return boolean true on success, false on failure
+ */
+int image_load_startup_assets(int climate_id, const image_startup_asset *assets, int count);
 
 /**
  * Loads the image collection for the specified climate
@@ -59,10 +82,29 @@ int image_init(void);
 int image_load_climate(int climate_id, int is_editor, int force_reload);
 
 /**
+ * Loads the image collection and reports expansion progress
+ * @param climate_id Climate to load
+ * @param is_editor Whether to load the editor graphics or not
+ * @param force_reload Whether to force loading graphics even if climate/editor are the same
+ * @param callback Called with expansion progress from 0 to 100
+ * @return boolean true on success, false on failure
+ */
+int image_load_climate_with_progress(
+    int climate_id, int is_editor, int force_reload, image_load_progress_callback callback);
+
+/**
  * Loads external fonts file (Cyrillic and Traditional Chinese)
  * @return boolean true on success, false on failure
  */
 int image_load_fonts(encoding_type encoding);
+
+/**
+ * Loads font graphics and reports progress
+ * @param encoding Font encoding to load
+ * @param callback Called with expansion progress from 0 to 100
+ * @return boolean true on success, false on failure
+ */
+int image_load_fonts_with_progress(encoding_type encoding, image_load_progress_callback callback);
 
 /**
  * Loads the image collection for the specified enemy
@@ -70,6 +112,14 @@ int image_load_fonts(encoding_type encoding);
  * @return boolean true on success, false on failure
  */
 int image_load_enemy(int enemy_id);
+
+/**
+ * Loads enemy graphics and reports expansion progress
+ * @param enemy_id Enemy to load
+ * @param callback Called with expansion progress from 0 to 100
+ * @return boolean true on success, false on failure
+ */
+int image_load_enemy_with_progress(int enemy_id, image_load_progress_callback callback);
 
 /**
  * Gets the image id of the first image in the group

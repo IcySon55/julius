@@ -1,3 +1,4 @@
+#include "core/dir.h"
 #include "core/file.h"
 #include "core/log.h"
 #include "sound/device.h"
@@ -18,7 +19,11 @@
 #define AUDIO_RATE 22050
 #define AUDIO_FORMAT AUDIO_S16
 #define AUDIO_CHANNELS 2
+#ifdef __3DS__
+#define AUDIO_BUFFERS 2048
+#else
 #define AUDIO_BUFFERS 1024
+#endif
 
 #define MAX_CHANNELS 150
 
@@ -36,8 +41,9 @@ static struct {
 #endif
 
 typedef struct {
-    const char *filename;
+    char filename[CHANNEL_FILENAME_MAX];
     Mix_Chunk *chunk;
+    int filename_resolved;
 } sound_channel;
 
 static struct {
@@ -69,7 +75,9 @@ static void init_channels(void)
 {
     data.initialized = 1;
     for (int i = 0; i < MAX_CHANNELS; i++) {
+        data.channels[i].filename[0] = 0;
         data.channels[i].chunk = 0;
+        data.channels[i].filename_resolved = 1;
     }
 }
 
@@ -142,7 +150,17 @@ static Mix_Chunk *load_chunk(const char *filename)
 
 static int load_channel(sound_channel *channel)
 {
-    if (!channel->chunk && channel->filename) {
+    if (!channel->filename_resolved && channel->filename[0]) {
+        const char *corrected = dir_get_file(channel->filename, MAY_BE_LOCALIZED);
+        channel->filename_resolved = 1;
+        if (!corrected) {
+            channel->filename[0] = 0;
+        } else if (corrected != channel->filename) {
+            strncpy(channel->filename, corrected, sizeof(channel->filename) - 1);
+            channel->filename[sizeof(channel->filename) - 1] = 0;
+        }
+    }
+    if (!channel->chunk && channel->filename[0]) {
         channel->chunk = load_chunk(channel->filename);
     }
     return channel->chunk ? 1 : 0;
@@ -155,10 +173,12 @@ void sound_device_init_channels(int num_channels, char filenames[][CHANNEL_FILEN
             num_channels = MAX_CHANNELS;
         }
         Mix_AllocateChannels(num_channels);
-        log_info("Loading audio files", 0, 0);
+        log_info("Initializing audio channels", 0, 0);
         for (int i = 0; i < num_channels; i++) {
             data.channels[i].chunk = 0;
-            data.channels[i].filename = filenames[i][0] ? filenames[i] : 0;
+            strncpy(data.channels[i].filename, filenames[i], sizeof(data.channels[i].filename) - 1);
+            data.channels[i].filename[sizeof(data.channels[i].filename) - 1] = 0;
+            data.channels[i].filename_resolved = !data.channels[i].filename[0];
         }
     }
 }

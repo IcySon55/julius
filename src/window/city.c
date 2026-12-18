@@ -31,21 +31,45 @@
 #include "widget/sidebar/military.h"
 #include "window/advisors.h"
 #include "window/file_dialog.h"
+#ifdef __3DS__
+#include "platform/3ds/bottom_screen.h"
+#endif
+
+#ifdef __3DS__
+// On the 3DS the city sidebar is replaced by a bottom-screen minimap and
+// control panel, so keep that in sync with the active window.
+static void sync_bottom_screen_city(void)
+{
+    if (window_is(WINDOW_CITY) || window_is(WINDOW_CITY_MILITARY)) {
+        n3ds_bottom_screen_show_city();
+    } else {
+        n3ds_bottom_screen_hide_city();
+    }
+}
+#endif
 
 static void draw_background(void)
 {
+#ifdef __3DS__
+    sync_bottom_screen_city();
+#else
     widget_sidebar_city_draw_background();
     widget_top_menu_draw(1);
+#endif
 }
 
 static void draw_background_military(void)
 {
+#ifdef __3DS__
+    sync_bottom_screen_city();
+#else
     if (config_get(CONFIG_UI_SHOW_MILITARY_SIDEBAR)) {
         widget_sidebar_military_draw_background();
     } else {
         widget_sidebar_city_draw_background();
     }
     widget_top_menu_draw(1);
+#endif
 }
 
 static int center_in_city(int element_width_pixels)
@@ -58,6 +82,10 @@ static int center_in_city(int element_width_pixels)
 
 static void draw_paused_banner(void)
 {
+#ifdef __3DS__
+    // On the 3DS the pause state is shown on the bottom screen instead
+    return;
+#endif
     if (game_state_is_paused()) {
         int x_offset = center_in_city(448);
         outer_panel_draw(x_offset, 40, 28, 3);
@@ -103,17 +131,23 @@ static void draw_speedrun_info(void)
 
 static void draw_foreground(void)
 {
+#ifndef __3DS__
     widget_top_menu_draw(0);
+#endif
     window_city_draw();
+#ifndef __3DS__
     widget_sidebar_city_draw_foreground();
+#endif
     draw_speedrun_info();
     if (window_is(WINDOW_CITY) || window_is(WINDOW_CITY_MILITARY)) {
         draw_time_left();
+#ifndef __3DS__
         if (mouse_get()->is_touch) {
             widget_city_draw_touch_buttons();
         } else {
             draw_paused_banner();
         }
+#endif
     }
     widget_city_draw_construction_cost_and_size();
     if (window_is(WINDOW_CITY)) {
@@ -123,8 +157,11 @@ static void draw_foreground(void)
 
 static void draw_foreground_military(void)
 {
+#ifndef __3DS__
     widget_top_menu_draw(0);
+#endif
     window_city_draw();
+#ifndef __3DS__
     if (config_get(CONFIG_UI_SHOW_MILITARY_SIDEBAR)) {
         widget_sidebar_military_draw_foreground();
     } else {
@@ -136,6 +173,7 @@ static void draw_foreground_military(void)
     } else {
         draw_paused_banner();
     }
+#endif
 }
 
 static void exit_military_command(void)
@@ -261,6 +299,7 @@ static void handle_hotkeys(const hotkeys *h)
 static void handle_input(const mouse *m, const hotkeys *h)
 {
     handle_hotkeys(h);
+#ifndef __3DS__
     if (!building_construction_in_progress()) {
         if (widget_top_menu_handle_input(m, h)) {
             return;
@@ -269,18 +308,21 @@ static void handle_input(const mouse *m, const hotkeys *h)
             return;
         }
     }
+#endif
     widget_city_handle_input(m, h);
 }
 
 static void handle_input_military(const mouse *m, const hotkeys *h)
 {
     handle_hotkeys(h);
+#ifndef __3DS__
     if (widget_top_menu_handle_input(m, h)) {
         return;
     }
     if (config_get(CONFIG_UI_SHOW_MILITARY_SIDEBAR) && widget_sidebar_military_handle_input(m)) {
         return;
     }
+#endif
     widget_city_handle_input_military(m, h, formation_get_selected());
 }
 

@@ -7,6 +7,18 @@
 
 #include "SDL.h"
 
+void system_keyboard_set_initial_text(const char *text)
+{
+#ifdef __3DS__
+    if (!SDL_SetHint("SDL_N3DS_TEXTINPUT_INITIAL", text ? text : "")) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+            "Unable to set initial 3DS keyboard text: %s", SDL_GetError());
+    }
+#else
+    (void) text;
+#endif
+}
+
 void system_keyboard_set_input_rect(int x, int y, int width, int height)
 {
     SDL_Rect rect = {x, y, width, height};

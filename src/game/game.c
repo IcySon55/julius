@@ -21,6 +21,10 @@
 #include "graphics/font.h"
 #include "graphics/video.h"
 #include "graphics/window.h"
+#ifdef __3DS__
+#include "platform/3ds/bottom_screen.h"
+#include "platform/screen.h"
+#endif
 #include "scenario/property.h"
 #include "scenario/scenario.h"
 #include "sound/city.h"
@@ -29,6 +33,62 @@
 #include "window/editor/map.h"
 #include "window/logo.h"
 #include "window/main_menu.h"
+
+#ifdef __3DS__
+static void add_startup_asset(image_startup_asset *assets, int *count, int group, int offset)
+{
+    for (int i = 0; i < *count; i++) {
+        if (assets[i].group == group && assets[i].offset == offset) {
+            return;
+        }
+    }
+    assets[*count].group = group;
+    assets[*count].offset = offset;
+    (*count)++;
+}
+
+static int load_startup_assets(void)
+{
+    static const uint8_t loading_text[] = "Loading...";
+    image_startup_asset assets[32];
+    int count = 0;
+    add_startup_asset(assets, &count, GROUP_LOGO, 0);
+    add_startup_asset(assets, &count, GROUP_PANEL_BUTTON, 0);
+    add_startup_asset(assets, &count, GROUP_PANEL_BUTTON, 1);
+    add_startup_asset(assets, &count, GROUP_PANEL_BUTTON, 2);
+
+    const font_definition *font = font_definition_for(FONT_NORMAL_PLAIN);
+    for (int i = 0; loading_text[i];) {
+        int num_bytes = 1;
+        int image_offset = font_letter_id(font, &loading_text[i], &num_bytes);
+        if (image_offset >= 0) {
+            add_startup_asset(assets, &count, GROUP_FONT, image_offset);
+        }
+        i += num_bytes;
+    }
+    return image_load_startup_assets(CLIMATE_CENTRAL, assets, count);
+}
+
+static void render_graphics_loading_progress(int progress)
+{
+    n3ds_bottom_screen_set_graphics_progress(progress * 75 / 100);
+}
+
+static void render_enemy_loading_progress(int progress)
+{
+    n3ds_bottom_screen_set_graphics_progress(75 + progress * 8 / 100);
+}
+
+static void render_font_loading_progress(int progress)
+{
+    n3ds_bottom_screen_set_graphics_progress(83 + progress * 14 / 100);
+}
+
+static void yield_graphics_loading(void)
+{
+    SDL_Delay(1);
+}
+#endif
 
 static void errlog(const char *msg)
 {
@@ -80,16 +140,41 @@ int game_init(void)
         errlog("unable to init graphics");
         return 0;
     }
+#ifdef __3DS__
+    image_set_load_yield_callback(yield_graphics_loading);
+    if (!load_startup_assets()) {
+        errlog("unable to load startup graphics");
+        return 0;
+    }
+    n3ds_bottom_screen_show_graphics_loading();
+    window_logo_draw_loading();
+    platform_screen_update();
+    platform_screen_render();
+    n3ds_bottom_screen_render();
+    sound_system_init();
+    window_logo_start_loading();
+    if (!image_load_climate_with_progress(
+        CLIMATE_CENTRAL, 0, 1, render_graphics_loading_progress)) {
+#else
     if (!image_load_climate(CLIMATE_CENTRAL, 0, 1)) {
+#endif
         errlog("unable to load main graphics");
         return 0;
     }
+#ifdef __3DS__
+    if (!image_load_enemy_with_progress(ENEMY_0_BARBARIAN, render_enemy_loading_progress)) {
+#else
     if (!image_load_enemy(ENEMY_0_BARBARIAN)) {
+#endif
         errlog("unable to load enemy graphics");
         return 0;
     }
     int missing_fonts = 0;
+#ifdef __3DS__
+    if (!image_load_fonts_with_progress(encoding_get(), render_font_loading_progress)) {
+#else
     if (!image_load_fonts(encoding_get())) {
+#endif
         errlog("unable to load font graphics");
         if (encoding_get() == ENCODING_KOREAN || encoding_get() == ENCODING_JAPANESE) {
             missing_fonts = 1;
@@ -102,10 +187,20 @@ int game_init(void)
         errlog("unable to load c3_model.txt");
         return 0;
     }
+#ifdef __3DS__
+    n3ds_bottom_screen_set_graphics_progress(100);
+#endif
 
-    sound_system_init();
     game_state_init();
+#ifdef __3DS__
+    n3ds_bottom_screen_hide_graphics_loading();
+    window_main_menu_show(0);
+    window_logo_show_startup_message(missing_fonts ? MESSAGE_MISSING_FONTS :
+        (is_unpatched() ? MESSAGE_MISSING_PATCH : MESSAGE_NONE));
+#else
+    sound_system_init();
     window_logo_show(missing_fonts ? MESSAGE_MISSING_FONTS : (is_unpatched() ? MESSAGE_MISSING_PATCH : MESSAGE_NONE));
+#endif
 
     return 1;
 }
