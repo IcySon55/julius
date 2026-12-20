@@ -13,9 +13,14 @@
 /*
  * Weak default: an overloaded platform still advances the city on any frame that
  * overran a tick, but never by more than MAX_TICKS_PER_FRAME. Platforms with
- * spare headroom override this to run more per frame.
+ * spare headroom override this to run more per frame. Weak linkage is a
+ * GCC/Clang extension; MSVC gets a plain default (no MSVC platform overrides
+ * it today, and a strong definition still links).
  */
-__attribute__((weak)) int platform_get_max_ticks_per_frame(void)
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((weak))
+#endif
+int platform_get_max_ticks_per_frame(void)
 {
     return MAX_TICKS_PER_FRAME;
 }
