@@ -157,6 +157,12 @@ void keyboard_start_capture_deferred(uint8_t *text, int max_length, int allow_pu
 
 void keyboard_refresh(void)
 {
+    // The capture's text buffer only exists while a capture has been started;
+    // refreshing before that (e.g. the bottom-screen file dialog syncing its
+    // name field after a row tap) would dereference a NULL text pointer.
+    if (!data.text) {
+        return;
+    }
     data.length = string_length(data.text);
     data.cursor_position = data.length;
     update_viewport(1);
