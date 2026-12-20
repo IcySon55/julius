@@ -12,23 +12,54 @@
 #define ELLIPSIS_LENGTH 4
 #define NUMBER_BUFFER_LENGTH 100
 
-// A font_definition's scale_percent (100 = unscaled). Fonts like FONT_MEDIUM_GREEN
-// reuse another font's glyph bitmaps but draw and measure them smaller; the
-// text pipeline must advance and place glyphs by the scaled size, not the raw
-// bitmap size. Scaled size = base * scale_percent / 100.
-static int font_scale(const font_definition *def)
+// A font_definition's per-axis scale percents (100 = unscaled). Fonts like
+// FONT_MEDIUM_GREEN reuse another font's glyph bitmaps but draw and measure
+// them smaller; the text pipeline must advance and place glyphs by the scaled
+// size, not the raw bitmap size. Widths rasterize at the nearest integer
+// pixel (matching the resampler in image.c) while the drawing pen advances by
+// the exact fractional amount, so per-glyph rounding error spreads across the
+// line instead of accumulating. The axes are independent: widths use
+// x_scale_percent, heights use y_scale_percent.
+static int font_x_scale(const font_definition *def)
 {
-    return def->scale_percent > 0 ? def->scale_percent : 100;
+    return def->x_scale_percent > 0 ? def->x_scale_percent : 100;
+}
+
+static int font_y_scale(const font_definition *def)
+{
+    return def->y_scale_percent > 0 ? def->y_scale_percent : 100;
 }
 
 static int font_scaled_width(const font_definition *def, int width)
 {
-    return width * font_scale(def) / 100;
+#ifdef __3DS__
+    // The 3DS resampler (image.c) rasterizes glyphs at the nearest integer
+    // pixel width; measure the same way so advances match the rasters.
+    int scaled = (width * font_x_scale(def) + 50) / 100;
+#else
+    int scaled = width * font_x_scale(def) / 100;
+#endif
+    // A letter squeezed below 1px would vanish; keep it on screen.
+    return scaled < 1 ? 1 : scaled;
 }
+
+#ifdef __3DS__
+// Exact (fractional) advances for the bottom screen's float pen — see
+// text_draw(). Desktop keeps the integer cursor and never uses these.
+static float font_scaled_width_exact(const font_definition *def, int width)
+{
+    return width * font_x_scale(def) / 100.0f;
+}
+
+static float font_scaled_space_width(const font_definition *def)
+{
+    return def->space_width * font_x_scale(def) / 100.0f;
+}
+#endif
 
 static int font_scaled_height(const font_definition *def, int height)
 {
-    return height * font_scale(def) / 100;
+    return height * font_y_scale(def) / 100;
 }
 
 static uint8_t tmp_line[200];
@@ -281,6 +312,14 @@ int text_draw(const uint8_t *str, int x, int y, font_t font, color_t color)
         length = input_cursor.text_offset_end - input_cursor.text_offset_start;
     }
 
+    // The 3DS bottom screen uses a fractional pen: glyphs are drawn at the
+    // rounded pen position while the pen itself advances by the exact
+    // fractional scaled width, so per-glyph rounding error spreads across the
+    // line instead of accumulating. Desktop keeps the original integer
+    // cursor unchanged.
+#ifdef __3DS__
+    float pen_x = x;
+#endif
     int current_x = x;
     while (length > 0) {
         int num_bytes = 1;
@@ -288,12 +327,23 @@ int text_draw(const uint8_t *str, int x, int y, font_t font, color_t color)
         if (*str >= ' ') {
             int letter_id = font_letter_id(def, str, &num_bytes);
             int width;
+#ifdef __3DS__
+            float advance;
+#endif
             if (*str == ' ' || *str == '_' || letter_id < 0) {
                 width = def->space_width;
+#ifdef __3DS__
+                advance = font_scaled_space_width(def);
+#endif
             } else {
                 const image *img = image_letter(letter_id);
                 int height = def->image_y_offset(*str,
                     font_scaled_height(def, img->height), def->line_height);
+#ifdef __3DS__
+                current_x = (int)(pen_x + 0.5f);
+                advance = font_scaled_width_exact(def, img->width) +
+                    def->letter_spacing * font_x_scale(def) / 100.0f;
+#endif
                 image_draw_letter(def->font, letter_id, current_x, y - height, color);
                 width = def->letter_spacing + font_scaled_width(def, img->width);
             }
@@ -304,7 +354,11 @@ int text_draw(const uint8_t *str, int x, int y, font_t font, color_t color)
                     input_cursor.seen = 1;
                 }
             }
+#ifdef __3DS__
+            pen_x += advance;
+#else
             current_x += width;
+#endif
         }
 
         str += num_bytes;
@@ -316,6 +370,14 @@ int text_draw(const uint8_t *str, int x, int y, font_t font, color_t color)
         input_cursor.x_offset = current_x - x;
         input_cursor.seen = 1;
     }
+#ifdef __3DS__
+    // Return the width from the pen END, not from the last drawn glyph:
+    // spaces and unknown chars advance the pen but draw nothing, so a string
+    // ending in a space would otherwise report a width that is short by the
+    // remaining advances — callers (e.g. lang_text_draw_month_year_max_width's
+    // " 350 " suffix) would then place the next segment on top of this one.
+    current_x = (int)(pen_x + 0.5f);
+#endif
     current_x += def->space_width;
     return current_x - x;
 }
@@ -469,9 +531,9 @@ int text_draw_multiline(const uint8_t *str, int x_offset, int y_offset, int box_
     const font_definition *def = font_definition_for(font);
     int line_height = def->line_height;
     // The 11px floor keeps ordinary small fonts from drawing cramped lines. A
-    // scaled font (FONT_MEDIUM_GREEN on the 3DS bottom screen) is deliberately
-    // compact to fit more lines, so honour its line_height as-is.
-    if (line_height < 11 && font_scale(def) >= 100) {
+    // font scaled below full size on either axis (FONT_MEDIUM_GREEN on the 3DS
+    // bottom screen) is deliberately compact, so honour its line_height as-is.
+    if (line_height < 11 && font_x_scale(def) >= 100 && font_y_scale(def) >= 100) {
         line_height = 11;
     }
     int has_more_characters = 1;

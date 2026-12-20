@@ -1,74 +1,245 @@
 #include "image.h"
 
 #include "core/log.h"
+#include "graphics/font.h"
 #include "graphics/graphics.h"
 #include "graphics/screen.h"
 #include <string.h>
 
 #ifdef __3DS__
 // FONT_MEDIUM_GREEN reuses FONT_NORMAL_GREEN's glyph bitmaps but draws them at
-// MEDIUM_GREEN_SCALE (60%) so bottom-screen dialogs fit more text. Font glyph
-// pixels in main_data are raw uncompressed color_t with COLOR_SG2_TRANSPARENT
-// marking background pixels. Uses "any set pixel in the source block" sampling
-// (bolder than nearest-neighbour, which drops strokes at 60% scale).
-#define MEDIUM_GREEN_SCALE 60
+// a smaller size so bottom-screen dialogs fit more text. The axes scale
+// independently: the bottom screen scrolls vertically but is width-constrained,
+// so the font squeezes width only — full-height letters stay legible while
+// more characters fit per line. The scale percents live in the font
+// definition (font_definition_for(FONT_MEDIUM_GREEN)->x/y_scale_percent),
+// shared with the text pipeline's measurement, so draw and layout can never
+// drift out of sync. Glyph data in main_data is either raw 32-bit color_t
+// pixels or an RLE stream (control byte per run; 255 = skip-next transparent
+// run), depending on the glyph's is_fully_compressed flag — the same split
+// image_draw_letter()'s normal path uses. Decoding here first lets the
+// downscale see a real pixel grid.
+//
+// The green font's Latin glyphs are opaque bitmaps (top byte 0) whose emboss
+// — stroke, highlight and panel background — is baked into the RGB; only the
+// multibyte glyphs store a coverage mask in the top byte. The downscale
+// therefore resamples a *coverage* field (opaque pixels at full coverage)
+// bilinearly and replays the desktop's two-pass render at scale (light
+// highlight offset +1,+1, then the dark stroke on top, colors chosen at draw
+// time — the multibyte draw calls). The resampled glyph is cached per letter
+// as coverage<<24 pixels, the same format the multibyte blitters consume, so
+// each glyph is resampled once instead of every frame.
+#define MEDIUM_GREEN_CACHE_SIZE 32
 
-static void draw_scaled_letter(const image *img, const color_t *data, int x, int y)
+// Largest glyph this can decode (width * height); all font glyphs fit
+// (measured max 15x14 for Latin; multibyte glyphs are <= 16x16).
+#define MEDIUM_GREEN_MAX_PIXELS 512
+
+#define COMPONENT(c, shift) ((c >> shift) & 0xff)
+#define MIX_RB(src, dst, alpha) ((((src & 0xff00ff) * alpha + (dst & 0xff00ff) * (256 - alpha)) >> 8) & 0xff00ff)
+#define MIX_G(src, dst, alpha) ((((src & 0x00ff00) * alpha + (dst & 0x00ff00) * (256 - alpha)) >> 8) & 0x00ff00)
+
+// Bilinear sampling of the glyph grid, half-pixel-center (output pixel o
+// samples source coordinate (o + 0.5) * src_size / out_size - 0.5 and lerps
+// the 2x2 taps around it). Integer-only for the 3DS:
+//   num = (2*o + 1) * src_size - out_size;  den = 2 * out_size
+//   base = floor(num / den);  frac = num - base * den  (0..den-1)
+// Axis weights are frac * 256 / den and (den - frac) * 256 / den (each
+// 0..256); the tap weight products sum to exactly 65536 per output pixel.
+typedef struct {
+    int x0, y0;         // top-left tap of the 2x2 kernel
+    int wl, wr, wt, wb; // /256 weights of columns x0/x1 and rows y0/y1
+} medium_green_bilinear;
+
+static void medium_green_bilinear_at(int ox, int oy, int out_w, int out_h,
+    int sw, int sh, medium_green_bilinear *b)
 {
-    int out_w = img->width * MEDIUM_GREEN_SCALE / 100;
-    int out_h = img->height * MEDIUM_GREEN_SCALE / 100;
-    if (out_w < 1 || out_h < 1) {
-        return;
-    }
-    const clip_info *clip = graphics_get_clip_info(x, y, out_w, out_h);
-    if (!clip->is_visible) {
-        return;
-    }
-    int x_end = out_w - clip->clipped_pixels_right;
-    int y_end = out_h - clip->clipped_pixels_bottom;
-    if (clip->clipped_pixels_left >= x_end) {
-        return;
-    }
-    for (int oy = clip->clipped_pixels_top; oy < y_end; oy++) {
-        // Source row range that maps to this output row.
-        int sy_start = oy * img->height / out_h;
-        int sy_end = (oy + 1) * img->height / out_h;
-        if (sy_end <= sy_start) {
-            sy_end = sy_start + 1;
+    int num = (2 * ox + 1) * sw - out_w;
+    int den = 2 * out_w;
+    int base = num >= 0 ? num / den : -((-num + den - 1) / den);
+    int frac = num - base * den;
+    b->x0 = base;
+    b->wl = frac * 256 / den;
+    b->wr = 256 - b->wl;
+
+    num = (2 * oy + 1) * sh - out_h;
+    den = 2 * out_h;
+    base = num >= 0 ? num / den : -((-num + den - 1) / den);
+    frac = num - base * den;
+    b->y0 = base;
+    b->wt = (den - frac) * 256 / den;
+    b->wb = 256 - b->wt;
+}
+
+// Bilinear stroke coverage (0..256) of the glyph at one output pixel. The
+// green font's Latin glyphs are opaque RGB bitmaps whose panel-colored
+// background and emboss highlight are baked in alongside the ~12-60 luma
+// stroke — opacity alone does NOT mark stroke, counting every opaque pixel
+// would resample a solid rectangle of the glyph's bounding box. Instead each
+// tap's coverage is ramped from its luminance ((3R + 6G + B) / 10): solidly
+// dark stroke pixels count fully, panel background and highlights count
+// zero, and the art's own antialiased edges blend linearly between. The
+// multibyte glyphs carry their coverage in the top byte with RGB zeroed;
+// those bypass the ramp. The tap weights sum to exactly 65536, so the
+// accumulator stays inside 32 bits and shifts down to 0..256.
+#define MEDIUM_GREEN_LUMA_STROKE 60  // at or below: full coverage
+#define MEDIUM_GREEN_LUMA_BG 110     // at or above: no coverage
+// The white font's strokes are the inverse: near-white on a transparent key,
+// with the dark emboss shadow re-drawn by the two-pass render below (so it
+// must count as no coverage).
+#define MEDIUM_WHITE_LUMA_STROKE 200 // at or above: full coverage
+#define MEDIUM_WHITE_LUMA_BG 140     // at or below: no coverage
+
+static int medium_green_sample_coverage(const color_t *grid, int sw, int sh,
+    int ox, int oy, int out_w, int out_h, int light_stroke)
+{
+    medium_green_bilinear b;
+    medium_green_bilinear_at(ox, oy, out_w, out_h, sw, sh, &b);
+    int acc = 0;
+    for (int i = 0; i < 4; i++) {
+        const int x = b.x0 + (i & 1);
+        const int y = b.y0 + ((i & 2) ? 1 : 0);
+        if (x < 0 || x >= sw || y < 0 || y >= sh) {
+            continue;
         }
-        color_t *dst = graphics_get_pixel(x + clip->clipped_pixels_left, y + oy);
-        for (int ox = clip->clipped_pixels_left; ox < x_end; ox++, dst++) {
-            // Source column range that maps to this output column.
-            int sx_start = ox * img->width / out_w;
-            int sx_end = (ox + 1) * img->width / out_w;
-            if (sx_end <= sx_start) {
-                sx_end = sx_start + 1;
+        color_t pixel = grid[y * sw + x];
+        if (pixel == COLOR_SG2_TRANSPARENT) {
+            continue;
+        }
+        int cov = (pixel >> 24) & 0xff;
+        if (cov > 0) {
+            // Multibyte form: the top byte is the coverage itself.
+        } else {
+            int r = (pixel >> 16) & 0xff;
+            int g = (pixel >> 8) & 0xff;
+            int bl = pixel & 0xff;
+            int luma = (3 * r + 6 * g + bl) / 10;
+            if (light_stroke) {
+                if (luma >= MEDIUM_WHITE_LUMA_STROKE) {
+                    cov = 255;
+                } else if (luma <= MEDIUM_WHITE_LUMA_BG) {
+                    cov = 0;
+                } else {
+                    cov = (luma - MEDIUM_WHITE_LUMA_BG) * 255 /
+                        (MEDIUM_WHITE_LUMA_STROKE - MEDIUM_WHITE_LUMA_BG);
+                }
+            } else if (luma <= MEDIUM_GREEN_LUMA_STROKE) {
+                cov = 255;
+            } else if (luma >= MEDIUM_GREEN_LUMA_BG) {
+                cov = 0;
+            } else {
+                cov = (MEDIUM_GREEN_LUMA_BG - luma) * 255 /
+                    (MEDIUM_GREEN_LUMA_BG - MEDIUM_GREEN_LUMA_STROKE);
             }
-            // "Any set pixel in the block" — bolder than nearest-neighbour,
-            // which drops strokes at 60% scale. Use the first non-transparent
-            // pixel found as the color source.
-            for (int sy = sy_start; sy < sy_end && sy < img->height; sy++) {
-                const color_t *row = data + sy * img->width;
-                for (int sx = sx_start; sx < sx_end && sx < img->width; sx++) {
-                    color_t pixel = row[sx];
-                    if (pixel != COLOR_SG2_TRANSPARENT) {
-                        *dst = pixel;
-                        goto found;
+        }
+        const int w_col = (i & 1) ? b.wr : b.wl;
+        const int w_row = (i & 2) ? b.wb : b.wt;
+        acc += w_col * w_row * cov;
+    }
+    return acc >> 16;
+}
+
+// One cached, pre-scaled glyph: the coverage field of the source glyph
+// resampled bilinearly, stored as coverage<<24 pixels (the format the
+// multibyte blitters consume), with COLOR_SG2_TRANSPARENT for zero coverage.
+// Resampling happens once per letter instead of once per pixel per frame.
+typedef struct {
+    int letter_id;          // -1 when the slot is free
+    const color_t *source;  // source glyph data the entry was built from
+    int x_scale;
+    int y_scale;
+    int width;
+    int height;
+    color_t pixels[MEDIUM_GREEN_MAX_PIXELS];
+} medium_green_scaled_glyph;
+
+static medium_green_scaled_glyph medium_green_cache[MEDIUM_GREEN_CACHE_SIZE];
+
+static int medium_green_next_slot;
+
+// The pre-scaled glyph for one letter, or 0 when it cannot fit the cache
+// buffer. Cache entries are validated against the source data pointer and
+// the scale percents, so a font reload (new glyph buffers) simply misses.
+static const medium_green_scaled_glyph *medium_green_prescaled(
+    int letter_id, const image *img, const color_t *data, int x_scale, int y_scale,
+    int light_stroke)
+{
+    // Round to the nearest integer pixel so a glyph keeps its true width as
+    // long as that is the closest fit; text.c measures advances the same way.
+    int out_w = (img->width * x_scale + 50) / 100;
+    int out_h = (img->height * y_scale + 50) / 100;
+    if (out_w < 1 || out_h < 1 ||
+        out_w * out_h > MEDIUM_GREEN_MAX_PIXELS ||
+        img->width * img->height > MEDIUM_GREEN_MAX_PIXELS) {
+        return 0;
+    }
+
+    for (int i = 0; i < MEDIUM_GREEN_CACHE_SIZE; i++) {
+        const medium_green_scaled_glyph *g = &medium_green_cache[i];
+        if (g->letter_id == letter_id && g->source == data &&
+            g->x_scale == x_scale && g->y_scale == y_scale) {
+            return g;
+        }
+    }
+
+    // Decode the source glyph into a plain pixel grid, matching
+    // convert_image()'s stored forms: raw pixels, or RLE runs of (control,
+    // pixels | 255, skip).
+    color_t grid[MEDIUM_GREEN_MAX_PIXELS];
+    const color_t *src_grid = data;
+    int total_pixels = img->width * img->height;
+    if (img->draw.is_fully_compressed) {
+        for (int i = 0; i < total_pixels; i++) {
+            grid[i] = COLOR_SG2_TRANSPARENT;
+        }
+        // The stream interleaves control bytes with pixels (convert_compressed's
+        // in-memory form), so its entry count is unrelated to width*height —
+        // the row/x structure alone bounds it, like draw_compressed().
+        const color_t *src = data;
+        for (int row = 0; row < img->height; row++) {
+            int xp = 0;
+            while (xp < img->width) {
+                color_t run = *src++;
+                if (run == 255) {
+                    xp += *src++;
+                } else {
+                    for (int i = 0; i < run; i++, xp++) {
+                        if (xp < img->width) {
+                            grid[row * img->width + xp] = *src;
+                        }
+                        src++;
                     }
                 }
             }
-            found:;
+        }
+        src_grid = grid;
+    }
+
+    // Reuse the oldest/first candidate slot.
+    medium_green_scaled_glyph *slot = &medium_green_cache[medium_green_next_slot];
+    medium_green_next_slot = (medium_green_next_slot + 1) % MEDIUM_GREEN_CACHE_SIZE;
+
+    int idx = 0;
+    for (int oy = 0; oy < out_h; oy++) {
+        for (int ox = 0; ox < out_w; ox++, idx++) {
+            int cov = medium_green_sample_coverage(
+                src_grid, img->width, img->height, ox, oy, out_w, out_h,
+                light_stroke);
+            slot->pixels[idx] = cov > 0 ? (color_t)(cov << 24) : COLOR_SG2_TRANSPARENT;
         }
     }
+    slot->letter_id = letter_id;
+    slot->source = data;
+    slot->x_scale = x_scale;
+    slot->y_scale = y_scale;
+    slot->width = out_w;
+    slot->height = out_h;
+    return slot;
 }
 #endif
 
 #define FOOTPRINT_WIDTH 58
 #define FOOTPRINT_HEIGHT 30
-
-#define COMPONENT(c, shift) ((c >> shift) & 0xff)
-#define MIX_RB(src, dst, alpha) ((((src & 0xff00ff) * alpha + (dst & 0xff00ff) * (256 - alpha)) >> 8) & 0xff00ff)
-#define MIX_G(src, dst, alpha) ((((src & 0x00ff00) * alpha + (dst & 0x00ff00) * (256 - alpha)) >> 8) & 0x00ff00)
 
 typedef enum {
     DRAW_TYPE_SET,
@@ -736,10 +907,59 @@ void image_draw_letter(font_t font, int letter_id, int x, int y, color_t color)
         return;
     }
 #ifdef __3DS__
-    if (font == FONT_MEDIUM_GREEN) {
-        // Scale FONT_NORMAL_GREEN's glyph down; see draw_scaled_letter.
-        draw_scaled_letter(img, data, x, y);
-        return;
+    if (font == FONT_MEDIUM_GREEN || font == FONT_MEDIUM_WHITE) {
+        const font_definition *def = font_definition_for(font);
+        int x_scale = def->x_scale_percent > 0 ? def->x_scale_percent : 100;
+        int y_scale = def->y_scale_percent > 0 ? def->y_scale_percent : 100;
+        const int light_stroke = font == FONT_MEDIUM_WHITE;
+        if (x_scale == 100 && y_scale == 100) {
+            // Full size: render exactly as the base font does below (flat
+            // raw blit of the embossed bitmap) with no resampling work.
+            font = light_stroke ? FONT_NORMAL_WHITE : FONT_NORMAL_GREEN;
+        } else {
+            // Pre-scaled coverage glyph, resampled once and cached, blitted
+            // with the multibyte emboss calls of the base font: green uses a
+            // light highlight at (+1,+1) under a dark stroke, white a dark
+            // shadow at (+1,+1) under the white stroke. The white set's
+            // strokes are light-on-transparent, so its luma ramp is inverted.
+            const medium_green_scaled_glyph *g = medium_green_prescaled(
+                letter_id, img, data, x_scale, y_scale, light_stroke);
+            if (!g) {
+                return;
+            }
+            image scaled_img = {0};
+            scaled_img.width = g->width;
+            scaled_img.height = g->height;
+            const int emboss = 1;
+            switch (font) {
+                case FONT_MEDIUM_WHITE:
+                    draw_uncompressed(&scaled_img, g->pixels,
+                        x + emboss, y + emboss, 0x311c10, DRAW_TYPE_BLEND_ALPHA);
+                    draw_uncompressed(&scaled_img, g->pixels, x, y, COLOR_WHITE,
+                        DRAW_TYPE_BLEND_ALPHA);
+                    break;
+                case FONT_MEDIUM_GREEN:
+                default:
+                    // A color tints the stroke (the file dialog's pressed row)
+                    // and switches to the white font's emboss style. Drawing
+                    // the green glyphs keeps the metrics identical to the
+                    // other rows — the white glyph set has different bitmap
+                    // padding (u/g differ by a pixel), which would shift the
+                    // letter spacing of the whole line.
+                    if (color) {
+                        draw_uncompressed(&scaled_img, g->pixels,
+                            x + emboss, y + emboss, 0x311c10, DRAW_TYPE_BLEND_ALPHA);
+                        draw_uncompressed(&scaled_img, g->pixels, x, y, color,
+                            DRAW_TYPE_BLEND_ALPHA);
+                    } else {
+                        draw_uncompressed(&scaled_img, g->pixels,
+                            x + emboss, y + emboss, 0xe7cfad, DRAW_TYPE_BLEND_ALPHA);
+                        draw_uncompressed(&scaled_img, g->pixels, x, y, 0x180800, DRAW_TYPE_BLEND_ALPHA);
+                    }
+                    break;
+            }
+            return;
+        }
     }
 #endif
     if (letter_id >= IMAGE_FONT_MULTIBYTE_OFFSET) {

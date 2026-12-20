@@ -20,6 +20,11 @@ typedef enum {
     // green glyph bitmaps but drawn and measured smaller so dialogs fit more
     // lines and characters. Desktop ignores it; see font_definition.scale.
     FONT_MEDIUM_GREEN,
+    // FONT_MEDIUM_GREEN's sibling for the white font: reuses the white glyph
+    // bitmaps at the same bottom-screen scale, rendered with the white font's
+    // emboss (dark shadow at +1,+1, white stroke on top) so highlighted rows
+    // match the rest of the dialog. Desktop ignores it.
+    FONT_MEDIUM_WHITE,
     FONT_TYPES_MAX
 } font_t;
 
@@ -30,11 +35,16 @@ typedef struct {
     int space_width;
     int letter_spacing;
     int line_height;
-    // Glyph draw/measurement scale in percent (100 = unscaled). A scaled font
-    // reuses another font's glyph bitmaps but draws and measures them smaller;
-    // glyph advance and height are computed as base * scale_percent / 100.
+    // Glyph draw/measurement scale in percent per axis (100 = unscaled). A
+    // scaled font reuses another font's glyph bitmaps but draws and measures
+    // them smaller; glyph advance and height are computed as base * scale /
+    // 100. The axes are independent because the 3DS bottom screen scrolls
+    // vertically but is width-constrained: FONT_MEDIUM_GREEN squeezes width
+    // only (x_scale < 100, y_scale = 100) to fit more characters per line
+    // while keeping full-height, legible letters.
     // Only non-100 for fonts like FONT_MEDIUM_GREEN on the 3DS bottom screen.
-    int scale_percent;
+    int x_scale_percent;
+    int y_scale_percent;
 
     /**
     * Returns the height offset for the specified character
