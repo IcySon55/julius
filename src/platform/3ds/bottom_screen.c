@@ -15,6 +15,7 @@
 #include "core/file.h"
 #include "core/image_group.h"
 #include "core/lang.h"
+#include "core/locale.h"
 #include "core/string.h"
 #include "core/time.h"
 #include "game/file.h"
@@ -38,7 +39,6 @@
 #include "platform/3ds/bottom_screen_backdrop.h"
 #include "platform/3ds/overlay_button_normal.h"
 #include "platform/3ds/overlay_button_pressed.h"
-#include "platform/3ds/build_menu_row_button.h"
 #include "platform/3ds/bottom_screen_backdrop_build_menu.h"
 #include "map/property.h"
 #include "scenario/property.h"
@@ -186,6 +186,8 @@ static int pressed_menu_item;
 #define BUILD_MENU_ROW_X 3
 #define BUILD_MENU_ROW_Y 75
 #define BUILD_MENU_ROW_PITCH 20
+// The 16px game tile width (GROUP_PANEL_BUTTON +40..48); the row is 182px.
+#define BUILD_MENU_TILE_WIDTH 16
 #define BUILD_MENU_ROW_WIDTH 182
 // The list spans the same vertical area the desktop's 8-item menu occupies
 // (8 rows at the 20px pitch from BUILD_MENU_ROW_Y to just above the bottom
@@ -195,6 +197,11 @@ static int pressed_menu_item;
 static int build_menu_open;
 static build_menu_group build_menu_submenu;
 static int build_menu_num_items;
+// Row highlighted with the pressed (orange) row graphics under a held finger
+// (-1 = none). This is the menu's own state — it must NOT share the global
+// pressed_button encoding, whose 1-based city-button ids coincidentally match
+// row+1 and would render unrelated city buttons pressed.
+static int build_menu_pressed_row;
 
 // The rows carry an even gap before the first one (top pad), between each
 // pair, and trailing at the bottom: the slack left over from packing the
@@ -220,6 +227,7 @@ static void build_menu_close(void)
 {
     build_menu_open = 0;
     build_menu_submenu = BUILD_MENU_SUBMENU_NONE;
+    build_menu_pressed_row = -1;
 }
 
 static int build_menu_item_type(int row_index)
@@ -266,6 +274,7 @@ static void build_menu_open_submenu(build_menu_group submenu)
     build_menu_open = 1;
     build_menu_submenu = submenu;
     build_menu_num_items = building_menu_count_items(submenu);
+    build_menu_pressed_row = -1;
     // Single-item categories (vacant lot, clear land, road) select their
     // building right away, same as the desktop window's init().
     if (submenu == BUILD_MENU_VACANT_HOUSE || submenu == BUILD_MENU_CLEAR_LAND ||
@@ -633,7 +642,16 @@ static int build_menu_row_at(int x, int y)
         // Inside the top pad: belongs to the first row.
         row = 0;
     }
-    return row < build_menu_num_items ? row : -1;
+    if (row >= build_menu_num_items) {
+        return -1;
+    }
+    // The tap rule requires releasing on the row itself: the gaps between
+    // rows (the padding beyond the 20px-tall row graphic) are dead zones,
+    // not part of the nearest row.
+    if (y - BUILD_MENU_ROW_Y - pad - stride * row >= BUILD_MENU_ROW_PITCH) {
+        return -1;
+    }
+    return row;
 }
 
 static int city_minimap_at(int x, int y)
@@ -1663,23 +1681,53 @@ static void draw_build_menu(void)
 
     for (int i = 0; i < build_menu_num_items; i++) {
         int y = BUILD_MENU_ROW_Y + pad + stride * i;
-        // Tile the row graphic across the panel: the tile is 16px wide with a
-        // 1px light seam on each side, so overlapping by 1px keeps a seamless
-        // frame (the seam lands on the panel edge).
-        for (int x = BUILD_MENU_ROW_X; x < BUILD_MENU_ROW_X + BUILD_MENU_ROW_WIDTH;
-             x += BUILD_MENU_ROW_BUTTON_WIDTH - 1) {
-            draw_pixels(x, y, BUILD_MENU_ROW_BUTTON_WIDTH, BUILD_MENU_ROW_BUTTON_HEIGHT,
-                BUILD_MENU_ROW_BUTTON);
+        // Tile the row graphic across the panel like the desktop's
+        // label_draw(): left cap, middle pieces, right cap. The tiles are the
+        // game's own build-menu row graphics (GROUP_PANEL_BUTTON +40..48,
+        // 16px wide with a 1px light seam on each side — overlapping by 1px
+        // keeps the frame seamless). 182 doesn't divide evenly, so the last
+        // middle piece runs under the end cap, which is drawn on top. The
+        // pressed (orange) triple replaces all three while a finger holds
+        // the row.
+        int row_end = BUILD_MENU_ROW_X + BUILD_MENU_ROW_WIDTH;
+        // The game's build-menu row tiles, indexed the way label_draw() does:
+        // image_group(GROUP_PANEL_BUTTON) + 3*type + {0,1,2} (cap-left,
+        // center, cap-right). The desktop build menu passes type 1 for the
+        // pressed/focused row and 2 otherwise, so mirror that: type 2 is the
+        // resting (brown) set, type 1 the pressed (orange-brown) set. Each
+        // tile is 16px wide with a 1px light seam on each side — overlapping
+        // by 1px keeps the frame seamless. 182 doesn't divide evenly, so the
+        // last middle piece runs under the end cap, which is drawn on top.
+        const int base = image_group(GROUP_PANEL_BUTTON) +
+            40 + 3 * (i == build_menu_pressed_row ? 1 : 2);
+        const int cap_left = base;
+        const int center = base + 1;
+        const int cap_right = base + 2;
+        image_draw(cap_left, BUILD_MENU_ROW_X, y);
+        for (int x = BUILD_MENU_ROW_X + BUILD_MENU_TILE_WIDTH;
+             x < row_end;
+             x += BUILD_MENU_TILE_WIDTH - 1) {
+            if (x + BUILD_MENU_TILE_WIDTH > row_end) {
+                x = row_end - BUILD_MENU_TILE_WIDTH;
+            }
+            image_draw(center, x, y);
+            if (x + BUILD_MENU_TILE_WIDTH >= row_end) {
+                break;
+            }
         }
+        image_draw(cap_right, row_end - BUILD_MENU_TILE_WIDTH, y);
         int type = build_menu_item_type(i);
+        // Label left-aligned, cost right-aligned to the row's right edge,
+        // both in the scaled green font (desktop centers the label; the
+        // row is wider here).
+        const int text_y = y + 5;
         if (type == BUILDING_MENU_SMALL_TEMPLES || type == BUILDING_MENU_LARGE_TEMPLES) {
             // Submenu entries read as a single "all temples" style label,
             // same as the desktop menu item.
-            text_draw_centered(translation_for(TR_BUILD_ALL_TEMPLES), BUILD_MENU_ROW_X, y + 3,
-                BUILD_MENU_ROW_WIDTH, FONT_MEDIUM_GREEN, 0);
+            text_draw(translation_for(TR_BUILD_ALL_TEMPLES), BUILD_MENU_ROW_X + 5, text_y,
+                FONT_MEDIUM_GREEN, 0);
         } else {
-            lang_text_draw_centered(28, type, BUILD_MENU_ROW_X, y + 3,
-                BUILD_MENU_ROW_WIDTH, FONT_MEDIUM_GREEN);
+            lang_text_draw(28, type, BUILD_MENU_ROW_X + 6, text_y, FONT_MEDIUM_GREEN);
         }
         // Cost on the right, like the desktop menu item.
         int cost_type = type == BUILDING_DRAGGABLE_RESERVOIR ? BUILDING_RESERVOIR : type;
@@ -1688,8 +1736,19 @@ static void draw_build_menu(void)
             cost = 0;
         }
         if (cost) {
-            text_draw_money(cost, BUILD_MENU_ROW_X + BUILD_MENU_ROW_WIDTH - 52, y + 3,
-                FONT_MEDIUM_GREEN);
+            // Right-align the cost to the row's right edge. The string is
+            // composed exactly like text_draw_money's ("@<digits> " + the
+            // locale's money postfix); composing it here lets the same string
+            // be both measured and drawn.
+            uint8_t cost_str[32];
+            int len = string_from_int(cost_str, cost, 0);
+            cost_str[len++] = ' ';
+            const uint8_t *money_postfix = locale_translate_money_dn()
+                ? lang_get_string(6, 0) : (const uint8_t *) "Dn";
+            string_copy(money_postfix, cost_str + len, sizeof(cost_str) - len - 1);
+            text_draw(cost_str,
+                row_end - 3 - text_get_width(cost_str, FONT_MEDIUM_GREEN),
+                text_y, FONT_MEDIUM_GREEN, 0);
         }
     }
 }
@@ -2520,22 +2579,28 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
         if (event_type == SDL_FINGERDOWN) {
             int row = build_menu_row_at(x, y);
             if (row >= 0) {
-                pressed_button = row + 1; // 1-based; 0 means "no button"
+                // Press state lives in build_menu_pressed_row only; the
+                // global pressed_button encodes city buttons and must stay
+                // 0 so no city button draws its held frame.
+                build_menu_pressed_row = row;
                 render_pending = 1;
                 return 1;
             }
-        } else if (event_type == SDL_FINGERUP && pressed_button > 0) {
-            // Only consume releases of presses that started on a menu row:
-            // a press that began on a city button must keep its
-            // pressed_button so the release logic below can activate it.
+        } else if (event_type == SDL_FINGERUP && build_menu_pressed_row >= 0) {
+            // Release over the SAME row the press started on activates its
+            // item (same tap rule as the city buttons); releasing anywhere
+            // else cancels the press.
             int row = build_menu_row_at(touch_last_x, touch_last_y);
-            if (row >= 0) {
-                pressed_button = 0;
+            if (row == build_menu_pressed_row) {
+                build_menu_pressed_row = -1;
                 render_pending = 1;
                 sound_effect_play(SOUND_EFFECT_ICON);
                 build_menu_row_clicked(row);
-                return 1;
+            } else {
+                build_menu_pressed_row = -1;
+                render_pending = 1;
             }
+            return 1;
         }
     }
 
