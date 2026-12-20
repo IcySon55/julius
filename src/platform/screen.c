@@ -544,7 +544,7 @@ void platform_screen_update(void)
     SDL_RenderCopy(SDL.renderer, SDL.texture, NULL, NULL);
 #ifdef PLATFORM_USE_SOFTWARE_CURSOR
 #ifdef __3DS__
-    if (!n3ds_bottom_screen_main_menu_active()) {
+    if (!n3ds_bottom_screen_main_menu_active() && !n3ds_bottom_screen_loading_active()) {
         draw_software_mouse_cursor();
     }
 #else

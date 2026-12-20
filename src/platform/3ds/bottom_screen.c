@@ -4,6 +4,7 @@
 
 #include "building/construction.h"
 #include "building/menu.h"
+#include "building/model.h"
 #include "city/constants.h"
 #include "city/finance.h"
 #include "city/message.h"
@@ -35,8 +36,15 @@
 #include "input/mouse.h"
 #include "platform/3ds/3ds.h"
 #include "platform/3ds/bottom_screen_backdrop.h"
+#include "platform/3ds/overlay_button_normal.h"
+#include "platform/3ds/overlay_button_pressed.h"
+#include "platform/3ds/build_menu_row_button.h"
+#include "platform/3ds/bottom_screen_backdrop_build_menu.h"
+#include "map/property.h"
 #include "scenario/property.h"
 #include "sound/effect.h"
+#include "translation/translation.h"
+#include "widget/city.h"
 #include "widget/minimap.h"
 #include "widget/top_menu.h"
 #include "window/build_menu.h"
@@ -49,6 +57,7 @@
 #include "window/advisors.h"
 #include "window/empire.h"
 
+#include <limits.h>
 #include <string.h>
 
 #define MENU_BUTTON_COUNT 6
@@ -73,8 +82,8 @@
 // In-game bottom-screen layout: minimap on the left, control buttons on the right.
 // The minimap lives in the large diamond slot cut into the backdrop (apex at the
 // top/bottom, full width at the vertical center); its bounding box is this rect.
-#define CITY_MINIMAP_X 0
-#define CITY_MINIMAP_Y 56
+#define CITY_MINIMAP_X 2
+#define CITY_MINIMAP_Y 49
 #define CITY_MINIMAP_WIDTH 184
 #define CITY_MINIMAP_HEIGHT 184
 
@@ -147,6 +156,12 @@ static int dialog_advisor;
 static int dialog_month;
 static int dialog_year;
 static int render_pending;
+// Camera position at the last bottom-screen render. Scrolling the city view
+// (mouse edge, second analog stick, drag) moves the camera without touching
+// the UI, which would leave the minimap's viewport rectangle stale — a
+// changed camera re-arms the render instead.
+static int minimap_camera_x = INT_MIN;
+static int minimap_camera_y = INT_MIN;
 static int focused_button;
 static int pressed_button;
 // Last press/motion position; the driver zeroes coordinates on touch-up, so
@@ -160,6 +175,107 @@ static int pressed_menubar;
 static int open_menu;           // 0 = closed, else 1..4 (File..Advisors)
 static int menu_focus_item;     // 1-based visible item under the finger
 static int pressed_menu_item;
+// In-game build menu overlay: tapping a build category opens the selectable
+// item list on the bottom screen's left panel instead of the desktop sidebar
+// window. Rows use the extracted build-menu row tile (desktop label_draw's
+// type-2 row) tiled across the panel; the item logic mirrors
+// window/build_menu.c's button_menu_item so both entry points behave the same.
+// The private SUBMENU_NONE equivalent: no build menu open.
+#define BUILD_MENU_SUBMENU_NONE -1
+
+#define BUILD_MENU_ROW_X 3
+#define BUILD_MENU_ROW_Y 75
+#define BUILD_MENU_ROW_PITCH 20
+#define BUILD_MENU_ROW_WIDTH 182
+// The list spans the same vertical area the desktop's 8-item menu occupies
+// (8 rows at the 20px pitch from BUILD_MENU_ROW_Y to just above the bottom
+// frame); shorter lists add even padding around their rows within it.
+#define BUILD_MENU_AREA_HEIGHT (8 * BUILD_MENU_ROW_PITCH)
+
+static int build_menu_open;
+static build_menu_group build_menu_submenu;
+static int build_menu_num_items;
+
+// The rows carry an even gap before the first one (top pad), between each
+// pair, and trailing at the bottom: the slack left over from packing the
+// rows at their pitch into BUILD_MENU_AREA_HEIGHT is split over
+// num_items + 1 gaps. (7 items: (160 - 7*20) / 8 = 2.5px of pad; 8 items
+// pack flush with no pad.) Both the draw and the hit-test go through these
+// so taps land on the row they see.
+static int build_menu_row_pad(void)
+{
+    if (build_menu_num_items < 1) {
+        return 0;
+    }
+    return (BUILD_MENU_AREA_HEIGHT - build_menu_num_items * BUILD_MENU_ROW_PITCH) /
+        (build_menu_num_items + 1);
+}
+
+static int build_menu_row_stride(void)
+{
+    return BUILD_MENU_ROW_PITCH + build_menu_row_pad();
+}
+
+static void build_menu_close(void)
+{
+    build_menu_open = 0;
+    build_menu_submenu = BUILD_MENU_SUBMENU_NONE;
+}
+
+static int build_menu_item_type(int row_index)
+{
+    int item = -1;
+    for (int i = 0; i <= row_index; i++) {
+        item = building_menu_next_index(build_menu_submenu, item);
+    }
+    return building_menu_type(build_menu_submenu, item);
+}
+
+// Returns 1 when the tapped item was a submenu entry that replaced the list
+// (farms, temples, forts, ...), mirroring window/build_menu.c.
+static int build_menu_select_submenu(building_type type, build_menu_group *out_submenu)
+{
+    *out_submenu = build_menu_submenu;
+    switch (type) {
+        case BUILDING_MENU_FARMS:
+            *out_submenu = BUILD_MENU_FARMS;
+            break;
+        case BUILDING_MENU_RAW_MATERIALS:
+            *out_submenu = BUILD_MENU_RAW_MATERIALS;
+            break;
+        case BUILDING_MENU_WORKSHOPS:
+            *out_submenu = BUILD_MENU_WORKSHOPS;
+            break;
+        case BUILDING_MENU_SMALL_TEMPLES:
+            *out_submenu = BUILD_MENU_SMALL_TEMPLES;
+            break;
+        case BUILDING_MENU_LARGE_TEMPLES:
+            *out_submenu = BUILD_MENU_LARGE_TEMPLES;
+            break;
+        case BUILDING_FORT:
+            *out_submenu = BUILD_MENU_FORTS;
+            break;
+        default:
+            return 0;
+    }
+    return *out_submenu != build_menu_submenu;
+}
+
+static void build_menu_open_submenu(build_menu_group submenu)
+{
+    build_menu_open = 1;
+    build_menu_submenu = submenu;
+    build_menu_num_items = building_menu_count_items(submenu);
+    // Single-item categories (vacant lot, clear land, road) select their
+    // building right away, same as the desktop window's init().
+    if (submenu == BUILD_MENU_VACANT_HOUSE || submenu == BUILD_MENU_CLEAR_LAND ||
+        submenu == BUILD_MENU_ROAD) {
+        building_construction_set_type(build_menu_item_type(0));
+        build_menu_close();
+    }
+    widget_minimap_invalidate();
+}
+
 static int message_list_visible;
 // Set when the message dialog was opened from the bottom-screen list, so
 // closing the dialog returns to the list (see n3ds_bottom_screen_show_city).
@@ -174,11 +290,18 @@ static int message_list_down_x;
 static int message_list_down_y;
 // File dialog (load/save/delete saved games), modal like the message list.
 #define FD_NOT_EXIST_TIMEOUT 500
-// Rows use the scaled FONT_MEDIUM_GREEN (~7px) so more fit in the same panel.
+// Rows use the scaled FONT_MEDIUM_GREEN (89% width, full height, ~11px tall)
+// so more characters fit per line; the list scrolls vertically, so only width
+// needed squeezing.
 // The list panel is still a whole number of 16px blocks (FD_PANEL_BLOCKS), so
-// the row height (FD_ROW_H) is decoupled from the block size.
-#define FD_ROWS 11
-#define FD_ROW_H 11
+// the row height (FD_ROW_H) is decoupled from the block size. 9 rows at a
+// 13px pitch leave the ~11px glyphs a little breathing room within the panel.
+#define FD_ROWS 9
+#define FD_ROW_H 13
+// Gap between the panel's top bevel and the first row; the clip covers the
+// pad plus all rows so the last entry's glyphs (and their +1px highlight)
+// are not cut off at the bottom.
+#define FD_LIST_PAD 6
 #define FD_PANEL_BLOCKS 8
 #define FD_LIST_Y 64
 #define FD_PANEL_X 9
@@ -201,13 +324,19 @@ static int fd_pressed_row;
 // fd_pressed_arrow -1 = scroll up, +1 = scroll down.
 static int fd_pressed_button;
 static int fd_pressed_arrow;
+// Set when the name field was tapped: the capture is prepared but the system
+// keyboard is only launched from the render pass once the dialog has been
+// redrawn (the new-career dialog's deferred-capture pattern). Opening the
+// modal keyboard directly from the touch handler made the keyboard miss the
+// pre-filled text on a freshly drawn dialog.
+static int fd_keyboard_pending;
 static int fd_down_x;
 static int fd_down_y;
 static int fd_drag_start;
 static int fd_drag_scroll;
 static int fd_drag_moved;
 static scrollbar_type fd_scrollbar = {271, FD_LIST_Y, FD_ROWS * FD_ROW_H, 0, FD_ROWS, 0, 0};
-// Note: FD_ROWS*FD_ROW_H (121) is the visible list height in pixels; the
+// Note: FD_ROWS*FD_ROW_H (117) is the visible list height in pixels; the
 // sunken panel behind it is FD_PANEL_BLOCKS (8) 16px blocks = 128px, which
 // covers it.
 static const uint8_t loading_text[] = "Loading...";
@@ -323,17 +452,19 @@ static const struct {
     int action;
     int build_submenu;
 } city_buttons[] = {
-    // Left column: review assignment (scroll) and point view north.
-    {4, 56, 33, 22, GROUP_SIDEBAR_BRIEFING_ROTATE_BUTTONS, 0, CITY_ACTION_MISSION_BRIEFING, 0},
-    {4, 83, 33, 22, GROUP_SIDEBAR_BRIEFING_ROTATE_BUTTONS, 3, CITY_ACTION_ROTATE_NORTH, 0},
+    // Left column: review assignment (scroll) and point view north, moved
+    // up with the new backdrop's slots above the minimap's top corner.
+    {4, 46, 33, 22, GROUP_SIDEBAR_BRIEFING_ROTATE_BUTTONS, 0, CITY_ACTION_MISSION_BRIEFING, 0},
+    {4, 73, 33, 22, GROUP_SIDEBAR_BRIEFING_ROTATE_BUTTONS, 3, CITY_ACTION_ROTATE_NORTH, 0},
     // Advisors and empire map, matching the desktop sidebar's top buttons
     // (sidebar_advisors_empire group: id 0 advisor, id 3 empire), 71x23.
-    {4, 28, 71, 23, GROUP_SIDEBAR_ADVISORS_EMPIRE, 0, CITY_ACTION_ADVISORS, 0},
-    {123, 56, 71, 23, GROUP_SIDEBAR_ADVISORS_EMPIRE, 3, CITY_ACTION_EMPIRE, 0},
-    // Overlays (repurposed collapse-sidebar slot). The arrow is the sidebar's
-    // collapse-arrow graphic: GROUP_ARROW_MESSAGE_PROBLEMS id 0 (31x20,
-    // right-pointing), matching the desktop sidebar's collapse/expand buttons.
-    {153, 90, 31, 20, GROUP_ARROW_MESSAGE_PROBLEMS, 0, CITY_ACTION_OVERLAY, 0},
+    // Side by side on the backdrop's top-right row, left of the overlay slot.
+    {169, 46, 71, 23, GROUP_SIDEBAR_ADVISORS_EMPIRE, 0, CITY_ACTION_ADVISORS, 0},
+    {245, 46, 71, 23, GROUP_SIDEBAR_ADVISORS_EMPIRE, 3, CITY_ACTION_EMPIRE, 0},
+    // Overlays: custom 127x11 marble button (overlay_button_*.h, drawn
+    // outside the generic image_group path) with the overlay label on top.
+    // Group/image id are unused for this entry.
+    {189, 74, 127, 11, 0, 0, CITY_ACTION_OVERLAY, 0},
     // Build/overlay category grid, 3 columns x 4 rows.
     {189, 90, 39, 26, GROUP_SIDEBAR_BUTTONS, 0, CITY_ACTION_BUILD_HOUSING, BUILD_MENU_VACANT_HOUSE},
     {233, 90, 39, 26, GROUP_SIDEBAR_BUTTONS, 8, CITY_ACTION_BUILD_LAND, BUILD_MENU_CLEAR_LAND},
@@ -391,10 +522,65 @@ static int city_button_enabled(int i)
     }
 }
 
+// The open build menu covers the minimap area with its list panel, so the
+// buttons that sit on the minimap (point north, rotate left/right) are
+// hidden and inert while it is up — their taps would land on the list
+// panel. The review-assignment button stays visible and active; it is not in
+// the way of the panel.
+static int city_button_hidden_by_build_menu(int i)
+{
+    return build_menu_open &&
+        (city_buttons[i].action == CITY_ACTION_ROTATE_NORTH ||
+         city_buttons[i].action == CITY_ACTION_ROTATE_LEFT ||
+         city_buttons[i].action == CITY_ACTION_ROTATE_RIGHT);
+}
+
+// The 3x4 grid entries are build categories: the button whose category menu
+// is open draws its pressed frame while the list is up.
+static int city_button_is_build_category(int i)
+{
+    switch (city_buttons[i].action) {
+        case CITY_ACTION_BUILD_HOUSING:
+        case CITY_ACTION_BUILD_LAND:
+        case CITY_ACTION_BUILD_ROAD:
+        case CITY_ACTION_BUILD_WATER:
+        case CITY_ACTION_BUILD_HEALTH:
+        case CITY_ACTION_BUILD_TEMPLE:
+        case CITY_ACTION_BUILD_EDUCATION:
+        case CITY_ACTION_BUILD_ENTERTAINMENT:
+        case CITY_ACTION_BUILD_GOVERNMENT:
+        case CITY_ACTION_BUILD_ENGINEERING:
+        case CITY_ACTION_BUILD_SECURITY:
+        case CITY_ACTION_BUILD_INDUSTRY:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+// The grid category a submenu belongs to, so the category button stays
+// pressed while one of its submenus (farms, temples, forts, ...) is open.
+static build_menu_group build_menu_parent(int submenu)
+{
+    switch (submenu) {
+        case BUILD_MENU_FARMS:
+        case BUILD_MENU_RAW_MATERIALS:
+        case BUILD_MENU_WORKSHOPS:
+            return BUILD_MENU_INDUSTRY;
+        case BUILD_MENU_SMALL_TEMPLES:
+        case BUILD_MENU_LARGE_TEMPLES:
+            return BUILD_MENU_TEMPLES;
+        case BUILD_MENU_FORTS:
+            return BUILD_MENU_SECURITY;
+        default:
+            return submenu;
+    }
+}
+
 static int city_button_at(int x, int y)
 {
     for (int i = 0; i < CITY_BUTTON_COUNT; i++) {
-        if (!city_button_enabled(i)) {
+        if (!city_button_enabled(i) || city_button_hidden_by_build_menu(i)) {
             continue;
         }
         if (x >= city_buttons[i].x && x < city_buttons[i].x + city_buttons[i].width &&
@@ -403,6 +589,51 @@ static int city_button_at(int x, int y)
         }
     }
     return -1;
+}
+
+// Tap on a build-menu row: select the building, mirroring the desktop
+// window's button_menu_item. Submenu entries (farms, temples, ...) replace
+// the visible list in place; a plain item arms the tool and closes the menu.
+static void build_menu_row_clicked(int row)
+{
+    building_type type = build_menu_item_type(row);
+    if (!type) {
+        return;
+    }
+    widget_city_clear_current_tile();
+    build_menu_group new_submenu;
+    int replaces = build_menu_select_submenu(type, &new_submenu);
+    building_construction_set_type(type);
+    if (replaces) {
+        build_menu_submenu = new_submenu;
+        build_menu_num_items = building_menu_count_items(new_submenu);
+        building_construction_clear_type();
+    } else {
+        build_menu_close();
+    }
+    render_pending = 1;
+}
+
+// Row index under a touch, or -1 when outside the list rows.
+static int build_menu_row_at(int x, int y)
+{
+    if (!build_menu_open) {
+        return -1;
+    }
+    if (x < BUILD_MENU_ROW_X || x >= BUILD_MENU_ROW_X + BUILD_MENU_ROW_WIDTH) {
+        return -1;
+    }
+    int pad = build_menu_row_pad();
+    int stride = build_menu_row_stride();
+    if (y < BUILD_MENU_ROW_Y || y >= BUILD_MENU_ROW_Y + stride * build_menu_num_items + pad) {
+        return -1;
+    }
+    int row = (y - BUILD_MENU_ROW_Y - pad) / stride;
+    if (row < 0) {
+        // Inside the top pad: belongs to the first row.
+        row = 0;
+    }
+    return row < build_menu_num_items ? row : -1;
 }
 
 static int city_minimap_at(int x, int y)
@@ -414,6 +645,12 @@ static int city_minimap_at(int x, int y)
 static void city_button_clicked(int index)
 {
     sound_effect_play(SOUND_EFFECT_ICON);
+    // Like the desktop, where pushing any window over the build menu drops
+    // it: only the build category buttons keep the menu open (and toggle it);
+    // every other action dismisses it first.
+    if (!city_button_is_build_category(index)) {
+        build_menu_close();
+    }
     switch (city_buttons[index].action) {
         case CITY_ACTION_MISSION_BRIEFING:
             if (!scenario_is_custom()) {
@@ -468,7 +705,16 @@ static void city_button_clicked(int index)
             break;
         }
         default:
-            window_build_menu_show(city_buttons[index].build_submenu);
+            // Build categories: open the bottom-screen build menu overlay
+            // (single-item categories select their building directly, like
+            // the desktop window's init()). Tapping the already-open category
+            // closes it.
+            if (city_buttons[index].build_submenu == build_menu_submenu &&
+                build_menu_open) {
+                build_menu_close();
+            } else {
+                build_menu_open_submenu(city_buttons[index].build_submenu);
+            }
             break;
     }
     widget_minimap_invalidate();
@@ -631,30 +877,74 @@ static void mask_minimap_corners(void)
 }
 
 // The funds/date/population readouts that the desktop draws to the top menu;
-// here they go over the dark pill panels baked into the backdrop.
-#define FUNDS_PANEL_X 87
-#define FUNDS_PANEL_Y 32
-#define DATE_PANEL_X 207
-#define DATE_PANEL_Y 32
-#define POP_PANEL_X 207
-#define POP_PANEL_Y 61
+// here they share one row on the backdrop's dark strip below the marble
+// top-menu band (y 24-40). The 320px strip is divided into three fields —
+// 100px funds, 120px date, 100px population — so the date's widest form
+// ("July 1234 BC") fits without the segment-compression squeezing it.
+// The Dn/Pop numbers are right-aligned to fixed column ends so the digits
+// hold their position as the values change digit count.
+#define CITY_VALUES_Y 26
+#define FUNDS_FIELD_W 100
+#define DATE_FIELD_W 120
+#define FUNDS_TEXT_X 6
+#define FUNDS_VALUE_END_X (FUNDS_FIELD_W - 4)
+#define DATE_TEXT_X FUNDS_FIELD_W
+#define DATE_BOX_W DATE_FIELD_W
+#define POP_TEXT_X (FUNDS_FIELD_W + DATE_FIELD_W + 4)
+#define POP_VALUE_END_X (320 - 4)
+
+static void draw_value_right_aligned(int value, int end_x, int y, font_t font, color_t color)
+{
+    uint8_t num[16];
+    string_from_int(num, value, 0);
+    text_draw(num, end_x - text_get_width(num, font), y, font, color);
+}
+
+// Total drawn width of the date as lang_text_draw_month_year_max_width lays
+// it out: month + " <year> " + AD/BC segments, each advancing one trailing
+// space. Used to center the date within its field.
+static int city_date_width(int month, int year)
+{
+    const uint8_t *month_str = lang_get_string(25, month);
+    const uint8_t *bc_str = lang_get_string(20, year >= 0 ? 1 : 0);
+    uint8_t num_str[24];
+    int n = 0;
+    num_str[n++] = ' ';
+    n += string_from_int(num_str + n, year >= 0 ? year : -year, 0);
+    num_str[n++] = ' ';
+    num_str[n] = 0;
+    int sp = font_definition_for(FONT_NORMAL_PLAIN)->space_width;
+    return text_get_width(month_str, FONT_NORMAL_PLAIN) + sp
+         + text_get_width(num_str, FONT_NORMAL_PLAIN) + sp
+         + text_get_width(bc_str, FONT_NORMAL_PLAIN) + sp;
+}
 
 static void draw_city_values(void)
 {
     int treasury = city_finance_treasury();
     color_t treasure_color = treasury < 0 ? COLOR_FONT_RED : COLOR_WHITE;
-    int width = lang_text_draw_colored(6, 0, FUNDS_PANEL_X + 12, FUNDS_PANEL_Y,
+    lang_text_draw_colored(6, 0, FUNDS_TEXT_X, CITY_VALUES_Y,
         FONT_NORMAL_PLAIN, treasure_color);
-    text_draw_number_colored(treasury, '@', " ", FUNDS_PANEL_X + 8 + width, FUNDS_PANEL_Y,
+    draw_value_right_aligned(treasury, FUNDS_VALUE_END_X, CITY_VALUES_Y,
         FONT_NORMAL_PLAIN, treasure_color);
 
-    width = lang_text_draw_colored(6, 1, POP_PANEL_X + 10, POP_PANEL_Y,
+    lang_text_draw_colored(6, 1, POP_TEXT_X, CITY_VALUES_Y,
         FONT_NORMAL_PLAIN, COLOR_WHITE);
-    text_draw_number_colored(city_population(), '@', " ", POP_PANEL_X + 6 + width, POP_PANEL_Y,
+    draw_value_right_aligned(city_population(), POP_VALUE_END_X, CITY_VALUES_Y,
         FONT_NORMAL_PLAIN, COLOR_WHITE);
 
-    lang_text_draw_month_year_max_width(game_time_month(), game_time_year(),
-        DATE_PANEL_X + 8, DATE_PANEL_Y, 88, FONT_NORMAL_PLAIN, COLOR_FONT_YELLOW);
+    // Centered in the middle field. The box width only feeds the function's
+    // segment-compression math: at DATE_BOX_W the widest date ("July 1234
+    // BC") fits without negative padding, so the measured width above matches
+    // what gets drawn.
+    int month = game_time_month();
+    int year = game_time_year();
+    int date_x = DATE_TEXT_X + (DATE_BOX_W - city_date_width(month, year)) / 2;
+    if (date_x < DATE_TEXT_X) {
+        date_x = DATE_TEXT_X;
+    }
+    lang_text_draw_month_year_max_width(month, year,
+        date_x, CITY_VALUES_Y, DATE_BOX_W, FONT_NORMAL_PLAIN, COLOR_FONT_YELLOW);
 }
 
 // Top menu bar labels: File / Options / Help / Advisors (lang groups 1-4),
@@ -701,9 +991,9 @@ static void menubar_relayout(void)
 
 static void draw_menubar(void)
 {
-    // Tile the game's top-menu strip image across the backdrop's transparent
-    // top cutout, like the desktop's refresh_background (black value panels
-    // are already baked into the backdrop, so only the bar is needed).
+    // Tile the game's top-menu strip image across the backdrop's black top
+    // band (y 0-23), like the desktop's refresh_background. The funds/date/
+    // population row is drawn separately on the dark strip below the band.
     int image_base = image_group(GROUP_TOP_MENU);
     for (int x = 0; x < N3DS_BOTTOM_WIDTH; x += 24) {
         image_draw(image_base + (x / 24) % 8, x, 0);
@@ -1137,10 +1427,11 @@ static void fd_clamp_scroll(void)
 
 static int fd_row_at(int x, int y)
 {
-    if (x < FD_PANEL_X || x >= FD_PANEL_X + FD_PANEL_W || y < FD_LIST_Y) {
+    if (x < FD_PANEL_X || x >= FD_PANEL_X + FD_PANEL_W ||
+        y < FD_LIST_Y + FD_LIST_PAD) {
         return -1;
     }
-    int row = (y - FD_LIST_Y) / FD_ROW_H;
+    int row = (y - FD_LIST_Y - FD_LIST_PAD) / FD_ROW_H;
     return row < FD_ROWS ? row : -1;
 }
 
@@ -1188,6 +1479,7 @@ static int fd_name_at(int x, int y)
 static void fd_close(void)
 {
     keyboard_stop_capture();
+    fd_keyboard_pending = 0;
     file_dialog_visible = 0;
     // Pop the WINDOW_FILE_DIALOG pushed when this dialog opened, so the city
     // resumes ticking. Only pops if that window is still current (a load/save
@@ -1299,7 +1591,7 @@ static void draw_file_dialog(void)
     draw_sunken_panel(FD_PANEL_X, FD_LIST_Y, FD_PANEL_W, FD_PANEL_BLOCKS);
     uint8_t file[FILE_NAME_MAX];
     graphics_set_clip_rectangle(FD_PANEL_X + 2, FD_LIST_Y,
-        FD_PANEL_W - 4, FD_ROWS * FD_ROW_H);
+        FD_PANEL_W - 4, FD_LIST_PAD + FD_ROWS * FD_ROW_H);
     for (int row = 0; row < FD_ROWS; row++) {
         int index = fd_scroll + row;
         if (index >= fd_list->num_files) {
@@ -1307,14 +1599,14 @@ static void draw_file_dialog(void)
         }
         encoding_from_utf8(fd_list->files[index], file, FILE_NAME_MAX);
         file_remove_extension(file);
-        // Scaled green font for rows (more per panel), white for the touched
-        // (focused) row. The white variant is still the full-size font, so the
-        // focused row is drawn a touch larger; that is fine as a highlight.
-        font_t font = row == fd_pressed_row ? FONT_NORMAL_WHITE
-                                            : FONT_MEDIUM_GREEN;
+        // Scaled green font for rows (more per panel); the touched (focused)
+        // row tints the same glyphs white — the white glyph set has different
+        // per-letter padding, which would change the line's letter spacing.
+        font_t font = FONT_MEDIUM_GREEN;
+        color_t font_color = row == fd_pressed_row ? COLOR_WHITE : 0;
         text_ellipsize(file, font, FD_PANEL_W - 24);
-        text_draw(file, FD_PANEL_X + 6, FD_LIST_Y + 2 + row * FD_ROW_H,
-            font, 0);
+        text_draw(file, FD_PANEL_X + 6,
+            FD_LIST_Y + FD_LIST_PAD + row * FD_ROW_H, font, font_color);
     }
     graphics_reset_clip_rectangle();
 
@@ -1343,6 +1635,65 @@ static void draw_file_dialog(void)
         FONT_NORMAL_BLACK);
 }
 
+// Blits a 0xRRGGBB pixel array (generated header) onto the canvas, skipping
+// the engine's keyed transparency sentinel — same convention as draw_backdrop.
+static void draw_pixels(int x, int y, int width, int height, const uint32_t *pixels)
+{
+    for (int yy = 0; yy < height; yy++) {
+        uint32_t *dst = graphics_get_pixel(x, y + yy);
+        const uint32_t *src = pixels + yy * width;
+        for (int xx = 0; xx < width; xx++) {
+            uint32_t c = *src++;
+            if (c != BACKDROP_TRANSPARENT) {
+                *dst++ = c;
+            }
+        }
+    }
+}
+
+// The text API takes engine strings (const uint8_t *), not char literals.
+static const uint8_t overlay_button_label[] = "Overlay";
+
+// The bottom-screen build menu: row tiles with the item names and costs, over
+// the build-menu backdrop (see draw_content, which swaps the backdrop in).
+static void draw_build_menu(void)
+{
+    int pad = build_menu_row_pad();
+    int stride = build_menu_row_stride();
+
+    for (int i = 0; i < build_menu_num_items; i++) {
+        int y = BUILD_MENU_ROW_Y + pad + stride * i;
+        // Tile the row graphic across the panel: the tile is 16px wide with a
+        // 1px light seam on each side, so overlapping by 1px keeps a seamless
+        // frame (the seam lands on the panel edge).
+        for (int x = BUILD_MENU_ROW_X; x < BUILD_MENU_ROW_X + BUILD_MENU_ROW_WIDTH;
+             x += BUILD_MENU_ROW_BUTTON_WIDTH - 1) {
+            draw_pixels(x, y, BUILD_MENU_ROW_BUTTON_WIDTH, BUILD_MENU_ROW_BUTTON_HEIGHT,
+                BUILD_MENU_ROW_BUTTON);
+        }
+        int type = build_menu_item_type(i);
+        if (type == BUILDING_MENU_SMALL_TEMPLES || type == BUILDING_MENU_LARGE_TEMPLES) {
+            // Submenu entries read as a single "all temples" style label,
+            // same as the desktop menu item.
+            text_draw_centered(translation_for(TR_BUILD_ALL_TEMPLES), BUILD_MENU_ROW_X, y + 3,
+                BUILD_MENU_ROW_WIDTH, FONT_MEDIUM_GREEN, 0);
+        } else {
+            lang_text_draw_centered(28, type, BUILD_MENU_ROW_X, y + 3,
+                BUILD_MENU_ROW_WIDTH, FONT_MEDIUM_GREEN);
+        }
+        // Cost on the right, like the desktop menu item.
+        int cost_type = type == BUILDING_DRAGGABLE_RESERVOIR ? BUILDING_RESERVOIR : type;
+        int cost = model_get_building(cost_type)->cost;
+        if (type == BUILDING_FORT) {
+            cost = 0;
+        }
+        if (cost) {
+            text_draw_money(cost, BUILD_MENU_ROW_X + BUILD_MENU_ROW_WIDTH - 52, y + 3,
+                FONT_MEDIUM_GREEN);
+        }
+    }
+}
+
 static void draw_city_content(void)
 {
     // The minimap widget draws 1:1 into this region of the (temporarily reused)
@@ -1350,28 +1701,59 @@ static void draw_city_content(void)
     // map as a diamond surrounded by black; we then mask the black corners back
     // to the marble backdrop so it sits as a diamond on the frame. Taps are
     // forwarded to widget_minimap_handle_mouse in the same coordinates.
-    graphics_set_clip_rectangle(CITY_MINIMAP_X, CITY_MINIMAP_Y,
-        CITY_MINIMAP_WIDTH, CITY_MINIMAP_HEIGHT);
-    // force=1: the whole bottom screen is repainted from scratch on every
-    // render, so the minimap widget must always redraw its pixels instead of
-    // skipping when its cache/refresh state says "no change".
-    widget_minimap_draw(CITY_MINIMAP_X, CITY_MINIMAP_Y,
-        CITY_MINIMAP_WIDTH, CITY_MINIMAP_HEIGHT, 1);
-    graphics_reset_clip_rectangle();
-    mask_minimap_corners();
+    // The open build menu swaps in its own backdrop with the left panel given
+    // to the item list, so the minimap is not drawn then.
+    if (!build_menu_open) {
+        graphics_set_clip_rectangle(CITY_MINIMAP_X, CITY_MINIMAP_Y,
+            CITY_MINIMAP_WIDTH, CITY_MINIMAP_HEIGHT);
+        // force=1: the whole bottom screen is repainted from scratch on every
+        // render, so the minimap widget must always redraw its pixels instead
+        // of skipping when its cache/refresh state says "no change".
+        widget_minimap_draw(CITY_MINIMAP_X, CITY_MINIMAP_Y,
+            CITY_MINIMAP_WIDTH, CITY_MINIMAP_HEIGHT, 1);
+        graphics_reset_clip_rectangle();
+        mask_minimap_corners();
+    }
 
     draw_city_values();
     draw_menubar();
 
     for (int i = 0; i < CITY_BUTTON_COUNT; i++) {
+        // The build menu replaces the minimap area (and the buttons around
+        // it) with its list panel; those buttons stay hidden while it is open.
+        if (city_button_hidden_by_build_menu(i)) {
+            continue;
+        }
+        // The overlay button uses its own custom graphics (no engine image
+        // group): pick normal vs pressed, blit the pixel array, and label it.
+        if (city_buttons[i].action == CITY_ACTION_OVERLAY) {
+            const uint32_t *pixels = pressed_button == i + 1 ?
+                OVERLAY_BUTTON_PRESSED : OVERLAY_BUTTON_NORMAL;
+            draw_pixels(city_buttons[i].x, city_buttons[i].y,
+                OVERLAY_BUTTON_NORMAL_WIDTH, OVERLAY_BUTTON_NORMAL_HEIGHT, pixels);
+            text_draw_centered(overlay_button_label, city_buttons[i].x, city_buttons[i].y,
+                city_buttons[i].width, FONT_NORMAL_GREEN, 0);
+            continue;
+        }
         // Frame selection follows the desktop image_button convention:
         // +3 for disabled, +2 for the frame shown while the button is held
-        // down (touch replaces the mouse-cursor hover frame, +1).
+        // down (touch replaces the mouse-cursor hover frame, +1). Like the
+        // original sidebar, the button whose menu/window is open stays
+        // pressed until that menu closes.
         int image_id = image_group(city_buttons[i].group) + city_buttons[i].image_id;
         if (!city_button_enabled(i)) {
             image_id += 3;
         } else if (pressed_button == i + 1) {
             // The touch handler encodes city buttons 1-based; 0 is "none".
+            image_id += 2;
+        } else if (city_button_is_build_category(i) &&
+                   build_menu_open &&
+                   city_buttons[i].build_submenu == build_menu_parent(build_menu_submenu)) {
+            // Like the original sidebar, the build category whose list is
+            // open stays pressed while that list is up — including when one
+            // of its submenus (farms, temples, forts) is. (The messages
+            // button needs this too but the open list is drawn over it, so
+            // it never shows.)
             image_id += 2;
         }
         // The source icons are 20-26px tall; clip to the slot so the border
@@ -1404,6 +1786,9 @@ static void draw_city_content(void)
     if (message_list_visible) {
         draw_message_list();
     }
+    if (build_menu_open && !message_list_visible) {
+        draw_build_menu();
+    }
 
     // (The speed readout moved to the date/speed panel in a later phase.)
 }
@@ -1420,6 +1805,18 @@ static void draw_backdrop(void)
     }
 }
 
+static void draw_backdrop_build_menu(void)
+{
+    for (int y = 0; y < BOTTOM_BACKDROP_BUILD_MENU_HEIGHT; y++) {
+        for (int x = 0; x < BOTTOM_BACKDROP_BUILD_MENU_WIDTH; x++) {
+            uint32_t c = BOTTOM_BACKDROP_BUILD_MENU[y * BOTTOM_BACKDROP_BUILD_MENU_WIDTH + x];
+            if (c != BACKDROP_TRANSPARENT) {
+                *graphics_get_pixel(x, y) = c;
+            }
+        }
+    }
+}
+
 static void draw_content(void)
 {
     graphics_reset_dialog();
@@ -1429,7 +1826,13 @@ static void draw_content(void)
 
     if (dialog_visible || city_visible) {
         // The marble backdrop is the in-game chrome; dialogs draw over it.
-        draw_backdrop();
+        // The open build menu swaps in its own backdrop variant (same chrome,
+        // the left panel reserved for the item list instead of the minimap).
+        if (build_menu_open && city_visible && !dialog_visible) {
+            draw_backdrop_build_menu();
+        } else {
+            draw_backdrop();
+        }
     }
     if (dialog_visible) {
         draw_quit_dialog();
@@ -1717,6 +2120,11 @@ int n3ds_bottom_screen_main_menu_active(void)
     return menu_visible;
 }
 
+int n3ds_bottom_screen_loading_active(void)
+{
+    return loading_visible;
+}
+
 void n3ds_bottom_screen_show_city(void)
 {
     if (!city_visible) {
@@ -1752,8 +2160,10 @@ void n3ds_bottom_screen_hide_city(void)
         menu_focus_item = 0;
         pressed_menu_item = 0;
         message_list_visible = 0;
+        build_menu_close();
         if (file_dialog_visible) {
             keyboard_stop_capture();
+            fd_keyboard_pending = 0;
         }
         file_dialog_visible = 0;
         render_pending = texture != NULL;
@@ -1795,6 +2205,7 @@ int n3ds_bottom_screen_show_file_dialog(int dialog_type)
     }
     fd_opened_from_menu = 0;
     keyboard_stop_capture();
+    fd_keyboard_pending = 0;
     fd_type = dialog_type;
     fd_list = dir_find_files_with_extension("sav");
     fd_scroll = 0;
@@ -1837,6 +2248,11 @@ int n3ds_bottom_screen_city_active(void)
     return city_visible;
 }
 
+int n3ds_bottom_screen_message_list_active(void)
+{
+    return message_list_visible;
+}
+
 int n3ds_bottom_screen_has_modal(void)
 {
     // Bottom-screen overlays that are drawn over a still-visible city: the
@@ -1865,9 +2281,14 @@ int n3ds_bottom_screen_owns_window_id(Uint32 window_id)
 
 // Handles a tap on the bottom-screen minimap. The widget drew 1:1 at
 // (CITY_MINIMAP_X, CITY_MINIMAP_Y), so the tap coordinates can be forwarded
-// directly to the minimap's own mouse handler.
+// directly to the minimap's own mouse handler — the same tile-under-finger
+// jump the desktop's sidebar minimap uses.
 static void handle_city_minimap_tap(int x, int y)
 {
+    if (x < CITY_MINIMAP_X || x >= CITY_MINIMAP_X + CITY_MINIMAP_WIDTH ||
+        y < CITY_MINIMAP_Y || y >= CITY_MINIMAP_Y + CITY_MINIMAP_HEIGHT) {
+        return;
+    }
     mouse tap;
     memset(&tap, 0, sizeof(tap));
     tap.x = x;
@@ -1992,8 +2413,13 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
                     sound_effect_play(SOUND_EFFECT_ICON);
                 } else if (fd_name_at(fd_down_x, fd_down_y) &&
                     fd_name_at(rx, ry)) {
-                    keyboard_start_capture(fd_typed, FILE_NAME_MAX, 0,
+                    // Prepare the capture now, but launch the system keyboard
+                    // from the render pass after the dialog has been redrawn
+                    // (deferred pattern, like the new-career dialog's input
+                    // box). Opening it here directly lost the pre-filled text.
+                    keyboard_start_capture_deferred(fd_typed, FILE_NAME_MAX, 0,
                         FD_PANEL_W - 8, FONT_SMALL_PLAIN);
+                    fd_keyboard_pending = 1;
                 } else {
                     int row = fd_row_at(fd_down_x, fd_down_y);
                     if (row >= 0 && fd_scroll + row < fd_list->num_files &&
@@ -2086,6 +2512,33 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
         return 1;
     }
 
+    if (city_visible && build_menu_open) {
+        // Build-menu rows live on the bottom screen's left panel. Taps there
+        // belong to the menu; every other tap falls through to the city
+        // buttons below (no implicit close, like tapping outside on desktop
+        // — the category button toggles instead).
+        if (event_type == SDL_FINGERDOWN) {
+            int row = build_menu_row_at(x, y);
+            if (row >= 0) {
+                pressed_button = row + 1; // 1-based; 0 means "no button"
+                render_pending = 1;
+                return 1;
+            }
+        } else if (event_type == SDL_FINGERUP && pressed_button > 0) {
+            // Only consume releases of presses that started on a menu row:
+            // a press that began on a city button must keep its
+            // pressed_button so the release logic below can activate it.
+            int row = build_menu_row_at(touch_last_x, touch_last_y);
+            if (row >= 0) {
+                pressed_button = 0;
+                render_pending = 1;
+                sound_effect_play(SOUND_EFFECT_ICON);
+                build_menu_row_clicked(row);
+                return 1;
+            }
+        }
+    }
+
     if (city_visible && open_menu) {
         // The dropdown is modal on the bottom screen. The item is chosen at
         // press time (motion updates the highlight; the driver resets touch
@@ -2130,7 +2583,10 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
     if (event_type == SDL_FINGERDOWN) {
         pressed_button = button;
         focused_button = button;
-        minimap_drag = city_visible && button == 0 && city_minimap_at(x, y);
+        // The build menu covers the minimap with its list panel, so camera
+        // jumps via the diamond are not available while it is open.
+        minimap_drag = city_visible && button == 0 && !build_menu_open &&
+            city_minimap_at(x, y);
         // Top-menu bar taps are tracked separately; the strip sits above all
         // other city controls, so it never conflicts with them.
         pressed_menubar = city_visible && !minimap_drag && y < TOP_MENU_HEIGHT
@@ -2208,17 +2664,19 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
                 // Open the dropdown on the bottom screen, below its label.
                 // Push the real WINDOW_TOP_MENU (in bottom-screen mode) so the
                 // city pauses while the dropdown is open, matching the desktop.
+                // Like any pushed window, it closes the build menu.
                 sound_effect_play(SOUND_EFFECT_ICON);
+                build_menu_close();
                 open_menu = menubar;
                 menu_focus_item = 0;
                 widget_top_menu_open_bottom(menubar);
-            } else if (was_drag) {
+            } else if (!build_menu_open && was_drag) {
                 // Apply the last known position: a plain tap produces no
                 // motion events, and the driver resets coordinates on
                 // touch-up. Re-applying an already-applied drag position is
                 // a harmless no-op.
                 handle_city_minimap_tap(minimap_last_x, minimap_last_y);
-            } else if (city_minimap_at(x_release, y_release)) {
+            } else if (!build_menu_open && city_minimap_at(x_release, y_release)) {
                 handle_city_minimap_tap(x_release, y_release);
             }
         }
@@ -2228,7 +2686,28 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
 
 void n3ds_bottom_screen_render(void)
 {
+    // Keep the minimap's viewport rectangle in sync while the city camera
+    // scrolls: the game-side scroll sources never touch the bottom screen's
+    // event machinery, so poll the camera here instead.
+    if (city_visible) {
+        int camera_x, camera_y;
+        city_view_get_camera(&camera_x, &camera_y);
+        if (camera_x != minimap_camera_x || camera_y != minimap_camera_y) {
+            minimap_camera_x = camera_x;
+            minimap_camera_y = camera_y;
+            render_pending = 1;
+        }
+    }
     if (file_dialog_visible) {
+        // Launch a keyboard armed by a name-field tap only once the dialog
+        // below has actually been redrawn; draw_content() clears
+        // render_pending, so reaching the present step means the fresh frame
+        // is on screen. Resuming re-sets the initial-text hint, so the system
+        // keyboard opens pre-filled with the current name.
+        if (fd_keyboard_pending && !render_pending) {
+            fd_keyboard_pending = 0;
+            keyboard_resume_capture();
+        }
         // Typed text (through the system keyboard) and the 500ms not-exist
         // message expire without any touch events, so keep the dialog
         // redrawing while either is active.

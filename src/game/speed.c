@@ -6,6 +6,9 @@
 #include "game/state.h"
 #include "graphics/window.h"
 #include "input/scroll.h"
+#ifdef __3DS__
+#include "platform/3ds/bottom_screen.h"
+#endif
 
 /*
  * Weak default: an overloaded platform still advances the city on any frame that
@@ -36,6 +39,15 @@ int game_speed_get_elapsed_ticks(void)
     if (game_state_is_paused()) {
         return 0;
     }
+#ifdef __3DS__
+    // Desktop pauses here implicitly: the message list is its own window and
+    // falls into the switch's default (no ticking). On the 3DS the list is a
+    // bottom-screen overlay drawn over a still-current WINDOW_CITY, so the
+    // same "stop ticking while it is open" has to be explicit.
+    if (n3ds_bottom_screen_message_list_active()) {
+        return 0;
+    }
+#endif
     int millis_per_tick = 1;
     switch (window_get_id()) {
         default:

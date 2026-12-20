@@ -23,6 +23,10 @@ void n3ds_bottom_screen_set_graphics_progress(int progress);
 void n3ds_bottom_screen_hide_graphics_loading(void);
 void n3ds_bottom_screen_hide_main_menu(void);
 int n3ds_bottom_screen_main_menu_active(void);
+// True while a loading screen is showing (city load, graphics loading). The
+// software cursor is suppressed there: the loading UI is touch-free and a
+// stray cursor over it reads as clutter.
+int n3ds_bottom_screen_loading_active(void);
 void n3ds_bottom_screen_show_city(void);
 void n3ds_bottom_screen_hide_city(void);
 void n3ds_bottom_screen_show_message_list(void);
@@ -31,6 +35,12 @@ int n3ds_bottom_screen_show_file_dialog(int dialog_type);
 // WINDOW_TOP_MENU first so no stale menu window is left under the dialog.
 int n3ds_bottom_screen_show_file_dialog_bottom(int dialog_type);
 int n3ds_bottom_screen_city_active(void);
+// True while the bottom-screen message list overlay is open. Desktop pauses
+// the simulation implicitly (the message list is its own window, and
+// game_speed_get_elapsed_ticks() only ticks the WINDOW_CITY family); the 3DS
+// list draws over a still-current city window, so the speed code asks this
+// to stop ticking while it is up.
+int n3ds_bottom_screen_message_list_active(void);
 // True while a bottom-screen modal (e.g. the load/save/delete file dialog) is
 // open. The city window's background sync uses this to avoid tearing the city
 // (and the modal) down when the modal is merely the top window over a paused
