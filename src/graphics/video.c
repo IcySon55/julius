@@ -97,6 +97,16 @@ int video_start(const char *filename)
     data.is_playing = 0;
     data.is_ended = 0;
 
+#ifdef __3DS__
+    // The SD card read/decode in load_smk() stalls the game for seconds on
+    // slow media, and several clips (intro, intermezzos, victory) are simply
+    // not installed in a handheld game data set. Skip videos whose file is
+    // missing before any I/O: the callers fall back to their non-video paths
+    // instantly instead of freezing on a failing open.
+    if (!file_exists(filename, MAY_BE_LOCALIZED)) {
+        return 0;
+    }
+#endif
     if (load_smk(filename)) {
         sound_music_stop();
         sound_speech_stop();
