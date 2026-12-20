@@ -9,13 +9,18 @@ diff --git a/src/video/n3ds/SDL_n3dsswkb.c b/src/video/n3ds/SDL_n3dsswkb.c
  
  #include "SDL_n3dsswkb.h"
  
-@@ -51,9 +52,25 @@
+@@ -52,11 +53,38 @@
+ 
  void N3DS_StartTextInput(_THIS)
  {
 -    char buffer[BUFFER_SIZE];
 +    char buffer[256] = { 0 };
 +    const char *initial_text = SDL_GetHint("SDL_N3DS_TEXTINPUT_INITIAL");
      SwkbdButton button_pressed;
++    // Remember whether the field was pre-filled. `buffer` stays empty until
++    // swkbdInputText() returns, so it cannot be used to decide this after the
++    // call; the hint is the only record of the initial text.
++    int had_initial_text = initial_text != NULL && initial_text[0] != '\0';
 +    SDL_strlcpy(buffer, initial_text ? initial_text : "", sizeof(buffer));
 +    swkbdSetInitialText(&sw_keyboard, buffer);
 +    if (!SDL_SetHint("SDL_N3DS_TEXTINPUT_INITIAL", "")) {
@@ -24,7 +29,14 @@ diff --git a/src/video/n3ds/SDL_n3dsswkb.c b/src/video/n3ds/SDL_n3dsswkb.c
      button_pressed = swkbdInputText(&sw_keyboard, buffer, BUFFER_SIZE);
      if (button_pressed == SWKBD_BUTTON_CONFIRM) {
 -        SDL_SendKeyboardText(buffer);
-+        if (buffer[0]) {
++        // With a pre-filled field, swkbd returns the full edited string in
++        // `buffer`, which the caller appends after clearing its own copy. Only
++        // push an explicit empty event when there was no initial text and the
++        // user confirmed an empty field, so the caller can clear a stale value.
++        // Checking `buffer[0]` alone would wrongly push the empty event even
++        // with pre-filled text, because `buffer` is empty right after the hint
++        // is loaded and before swkbdInputText() writes the result back.
++        if (had_initial_text || buffer[0]) {
 +            SDL_SendKeyboardText(buffer);
 +        } else {
 +            SDL_Event event;
@@ -37,3 +49,4 @@ diff --git a/src/video/n3ds/SDL_n3dsswkb.c b/src/video/n3ds/SDL_n3dsswkb.c
 +        }
      }
  }
+ 

@@ -173,9 +173,16 @@ pops it again if a toggle-style handler left it current.
 The file dialog is the worked example of pattern 1 with two entry points:
 `n3ds_bottom_screen_show_file_dialog(FILE_DIALOG_LOAD/SAVE/DELETE)` mirrors
 `window/file_dialog.c` for the saved-game type only — engine keyboard capture
-(`keyboard_start_capture`) for the name field, `dir_find_files_with_extension
+for the name field, `dir_find_files_with_extension
 ("sav")` for the list, and the desktop's `get_chosen_filename()` logic with
-UTF-8 conversions. It is intercepted from both `top_menu.c` (File menu items)
+UTF-8 conversions. The name field uses the **deferred** capture pattern (the
+same one the new-career dialog's input box uses): a tap calls
+`keyboard_start_capture_deferred()` to prepare the capture and set the
+initial-text hint, and `n3ds_bottom_screen_render()` launches the system
+keyboard with `keyboard_resume_capture()` only after the dialog has been
+redrawn. Calling `keyboard_start_capture()` directly from the touch handler
+opened the modal keyboard before the freshly drawn dialog settled, and the
+keyboard came up without the already-entered name. It is intercepted from both `top_menu.c` (File menu items)
 and `main_menu.c` (Load Game button and load hotkey), each falling back to the
 desktop window when the bottom screen is unavailable. Opened from the main
 menu it records `fd_opened_from_menu` so cancelling restores the menu buttons
@@ -432,73 +439,125 @@ and re-entering the city from the main menu.
 
 ### Scaled font for denser bottom-screen text
 
-`FONT_MEDIUM_GREEN` is a ~60%-scaled `FONT_NORMAL_GREEN` for fitting more text
-into bottom-screen dialogs. It reuses the green font's existing glyph bitmaps
-(no new assets): the `font_definition` points at the same `image_offset` (1072)
-as `FONT_NORMAL_GREEN` but carries a smaller `line_height` (7), `space_width`
-(4), and a `scale_percent` of 60.
+`FONT_MEDIUM_GREEN` is a width-squeezed `FONT_NORMAL_GREEN` for fitting more
+text into bottom-screen dialogs. It reuses the green font's existing glyph
+bitmaps (no new assets): the `font_definition` points at the same
+`image_offset` (1072) as `FONT_NORMAL_GREEN` but scales the *glyphs* only —
+`x_scale_percent` 90, `y_scale_percent` 100, base `line_height` (11). The
+inter-glyph spacing is deliberately **not** scaled: `space_width` 5 (vs 6) and
+`letter_spacing` +1 (vs 0), so squeezed glyphs keep normal-looking tracking.
+Squeezing spacing along with the glyphs made the text clump and hard to read;
+the bottom screen scrolls vertically but is width-constrained, so only glyph
+width needed shrinking — full-height letters stay legible while more
+characters fit per line. The x/y scale percents in the font definition are the
+*single* source of truth: `draw_scaled_letter()` reads them from
+`font_definition_for(FONT_MEDIUM_GREEN)` instead of keeping its own defines,
+so draw and layout can never drift out of sync (an earlier split between a
+`MEDIUM_GREEN_X_SCALE` define and the definition's percent made raising one
+without the other overlap glyphs into their neighbours' advances).
 
-- `font_definition` gained a `scale_percent` field (100 for every existing
-  font, so desktop rendering is unchanged). Scaled size = base * scale / 100.
+- `font_definition` gained `x_scale_percent`/`y_scale_percent` fields (100 for
+  every existing font, so desktop rendering is unchanged). Scaled size =
+  base * scale / 100, per axis.
 - [src/graphics/image.c](src/graphics/image.c) `image_draw_letter` renders
   `FONT_MEDIUM_GREEN` via a new `draw_scaled_letter`. 3DS-only.
-- [src/graphics/text.c](src/graphics/text.c) scales glyph advance and height by
-  `scale_percent` when measuring and positioning, so layout matches the drawn
-  size. `text_draw_multiline` keeps its 11px line floor only for unscaled
-  fonts; a scaled font's compact `line_height` is honoured so more lines fit.
+- [src/graphics/text.c](src/graphics/text.c) scales glyph advance by
+  `x_scale_percent` and height by `y_scale_percent` when measuring and
+  positioning, so layout matches the drawn size. `text_draw_multiline` keeps
+  its 11px line floor only for fully unscaled fonts; a scaled font's
+  `line_height` is honoured as-is.
 
-**How `draw_scaled_letter` works.** Font glyph pixels in `main_data` are raw
-uncompressed `color_t` (32-bit ARGB) values produced by `convert_images()` at
-load time — `convert_uncompressed()` decodes the 16-bit SG2 source into 32-bit
-via `to_32_bit()`, which maps 5-6-5 to 8-8-8 with alpha=0 in the top byte. The
-normal FONT_NORMAL_GREEN path for Latin letters (`color=0`) goes through
-`draw_uncompressed` with `DRAW_TYPE_NONE`, which copies the original pixel
-values directly to the screen after skipping `COLOR_SG2_TRANSPARENT` pixels.
-The green color is baked into the glyph bitmaps, not applied as a uniform fill.
+**How `draw_scaled_letter` works.** Glyph data in `main_data` is **not** always
+raw pixels. `convert_image()` in [src/core/image.c](src/core/image.c) honours
+each glyph's `is_fully_compressed` flag: raw glyphs are expanded to 32-bit
+`color_t` via `to_32_bit()`, but compressed glyphs (the majority of the green
+font's Latin glyphs in `c3_north`) are stored as an RLE stream — a control
+value per run, `255` meaning "skip the next N transparent pixels", otherwise N
+concrete 32-bit pixels — exactly the format `draw_compressed()` consumes. An
+earlier version of `draw_scaled_letter` assumed raw pixels for everything,
+which rendered RLE glyphs as colored garbage (the "blue smears" seen in
+Azahar screenshots).
 
-`draw_scaled_letter` replicates this at reduced resolution. For each output
-pixel it computes the source block that maps to it and checks whether **any**
-pixel in that block is non-transparent ("area sampling"). If found, it copies
-that source pixel's value. This is bolder than nearest-neighbour sampling,
-which drops strokes when scaling 6px-wide glyphs down to 3px and produces
-garbled/unreadable text at 60%.
+`draw_scaled_letter` therefore first decodes the glyph into a stack pixel grid
+(`MEDIUM_GREEN_MAX_PIXELS`, generous for all font glyphs), walking the RLE the
+same way `draw_compressed()` does, then downscales that grid. It does **not**
+copy source pixel colors: the green font's glyphs are embossed patches (dark
+stroke + light highlight + panel-colored background baked in), and copying or
+thresholding their colors at this scale turns to mush. Instead each output
+pixel is decided by **stroke coverage**, computed with fractional overlap on
+**both axes**: the output pixel's footprint in source space generally covers
+part of several source rows and columns, so each source pixel contributes its
+overlapping *area* (in 1/16-pixel units) rather than a whole-pixel count. The
+dark-pixel area fraction (dark = weighted luminance `(3R+6G+B)/10` below
+`MEDIUM_GREEN_STROKE_LUMA_MAX`) becomes a 0–256 alpha, and the stroke color
+`MEDIUM_GREEN_STROKE_COLOR` (`0x180800`) is blended over the pixel already on
+screen with the engine's `MIX_RB`/`MIX_G` macros — real alpha anti-aliasing
+that works over any dialog background and smooths diagonals on both axes.
+Coverage below 1/16 is dropped so faint AA haze doesn't accumulate on the
+panel; blocks with no dark pixels stay untouched. Before blending, the
+coverage is gamma-curved (γ 0.75, `MEDIUM_GREEN_GAMMA` lookup indexed by
+alpha/16) so mid-tone edge pixels darken toward the stroke — smoother,
+bolder-looking letter edges than linear blending, with solid cores unchanged.
 
-**What did NOT work (and why).** Three failed approaches were tried before
-landing on area sampling:
+**Rejected alternatives.** (1) GPU textured-quad scaling with
+`SDL_SCALEMODE_LINEAR`: the 3DS SDL driver renders into a *software*
+framebuffer — there is no accelerated renderer or glyph atlas texture for UI
+to hook into. (2) Pure bilinear glyph sampling (the software equivalent of
+bilinear filtering): prototyped offline against real glyph data and rejected
+— at these scales 1px stems thin to hairlines and break apart, the same
+failure mode bilinear has below ~0.65x on GPU. Area coverage + γ preserves
+stroke integrity while still smoothing edges.
+
+**What did NOT work (and why).** Four failed approaches preceded the coverage
+renderer:
 
 1. **Two-tone with highlight pass**: painting a light `0xe7cfad` at +1,+1
    under a dark `0x180800` stroke, matching the normal green font's 1:1
    rendering. At 60% scale the highlight overlapped the stroke and bled past
    the glyph box, producing dark smears.
 2. **Solid dark fill (`0x180800`)**: copying the transparency check but
-   painting a uniform color instead of the source pixel. Wrong — the normal
-   path copies the original green pixel values, not a solid fill. This produced
-   correct shapes but wrong colors and poor legibility.
-3. **RLE decode**: assuming `main_data` stored compressed runs (the format
-   `draw_compressed` decodes). Wrong — `convert_images()` already decompresses
-   all non-external images into `main_data` at load time. Reading the expanded
-   pixel data as RLE produced garbage.
+   painting a uniform color for every non-transparent pixel. The glyphs' baked
+   backgrounds are mostly non-transparent, so every block lit up.
+3. **Nearest-neighbour / any-set-pixel sampling of the raw stored data**:
+   nearest-neighbour drops strokes at this scale, and "any non-transparent
+   pixel in the block" lit nearly everything (the patches are mostly opaque),
+   producing bold blobs — and, because ~70% of the green glyphs are RLE-stored,
+   literal garbage when read as pixels.
+4. **Assuming `main_data` holds only expanded pixels**: the earlier doc claim
+   that `convert_images()` decompresses everything is false; `is_fully_compressed`
+   glyphs stay RLE. Any renderer for font glyphs must handle both forms.
 
-The key insight was tracing the actual render path: `text_draw` passes
-`color=0` → `image_draw_letter` takes the `DRAW_TYPE_NONE` branch →
-`draw_uncompressed` copies source pixels with a transparency check. The scaled
-version must do the same, just at lower resolution.
+The key insight was tracing the actual render path: the normal
+FONT_NORMAL_GREEN path splits on `is_fully_compressed` (`draw_compressed` vs
+`draw_uncompressed`), and the scaled path must decode both forms before any
+downscaling. Glyph structure (stroke/highlight/background colors, per-glyph
+widths from 4 to 15, ~70% RLE) was verified offline by decoding
+`c3_north.sg2`/`c3_north.555` with a host-side script.
 
-**Scale factor and tuning.** `MEDIUM_GREEN_SCALE` in
-[src/graphics/image.c](src/graphics/image.c) controls the draw-time scale;
-`scale_percent` in the eight `DEFINITIONS_*` tables' `FONT_MEDIUM_GREEN` rows
-controls the text metrics. Both must be changed together if a different density
-is wanted. At 60%, a typical 6×11 glyph becomes 3×6 output pixels — extremely
-small, which is why area sampling (bolder strokes) is necessary for legibility.
-If 60% proves too small on hardware, raise both values together and adjust the
-row `line_height` in `bottom_screen.c`.
+**Scale factor and tuning.** `MEDIUM_GREEN_X_SCALE`/`MEDIUM_GREEN_Y_SCALE` at
+the top of the `DEFINITIONS_*` tables in [src/graphics/font.c](src/graphics/font.c)
+are the single source of truth — all eight tables' `FONT_MEDIUM_GREEN` rows
+use them, and `draw_scaled_letter()` plus the text pipeline's measurement both
+read the resulting definition values, so there is no second knob to keep in
+sync. The font squeezes width only
+(90% x, 100% y): glyph patches of ~9×11 become ~8×11 output pixels, and the
+coverage renderer keeps letters legible by blending solid stroke color per the
+block's dark-pixel coverage instead of resampling the embossed colors.
+`MEDIUM_GREEN_STROKE_LUMA_MAX` trades stroke weight for detail if it ever
+proves too thin/heavy on hardware, and the 1/16 alpha floor keeps the AA from
+hazing over lighter panels. Uniform scales (60%, 70%, 80% on both axes) were
+tried first and proved too small on hardware — vertical space is scrollable,
+so only width needed squeezing. The file dialog's row count
+(`FD_ROWS`/`FD_ROW_H` in `bottom_screen.c`) must be adjusted whenever the
+scale changes so rows still fit the 128px list panel.
 
 **Rollout status.** The font is fixed green and untinted, so it only fits
 green, untinted text — not the white/red-tinted message-list rows or the
 black/white dialog bodies (those would need medium black/white/red variants
 first). First application: the **file dialog list** now uses `FONT_MEDIUM_GREEN`
 rows (`FD_ROW_H` 11, `FD_ROWS` 11, decoupled from the 8-block `FD_PANEL_BLOCKS`
-sunken panel), gaining ~3 rows per panel. The focused row is still
+sunken panel), fitting 11 readable rows with full-height, normally-tracked
+letters. The focused row is still
 `FONT_NORMAL_WHITE` (full size) as a highlight, since there is no scaled white.
 Converting the remaining dialogs — and adding scaled tinted variants if needed —
 is the next pass, best tuned against the emulator.
