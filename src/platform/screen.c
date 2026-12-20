@@ -57,6 +57,15 @@ static int n3ds_active;
 
 static color_t *framebuffer;
 
+static Uint32 screen_texture_format(void)
+{
+#ifdef __vita__
+    return SDL_PIXELFORMAT_XRGB8888;
+#else
+    return SDL_PIXELFORMAT_ARGB8888;
+#endif
+}
+
 static float pixel_scale_x(void)
 {
 #ifdef __3DS__
@@ -262,7 +271,11 @@ int platform_screen_create(const char *title, int display_scale_percentage, int 
     }
 
     SDL_Log("Creating renderer");
+#ifdef __vita__
+    SDL.renderer = SDL_CreateRenderer(SDL.window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+#else
     SDL.renderer = SDL_CreateRenderer(SDL.window, -1, SDL_RENDERER_PRESENTVSYNC);
+#endif
     if (!SDL.renderer) {
         SDL_Log("Unable to create renderer, trying software renderer: %s", SDL_GetError());
         SDL.renderer = SDL_CreateRenderer(SDL.window, -1, SDL_RENDERER_SOFTWARE);
@@ -331,7 +344,9 @@ int platform_screen_resize(int pixel_width, int pixel_height)
         destroy_screen_texture();
     }
 
+#ifndef __vita__
     SDL_RenderSetLogicalSize(SDL.renderer, logical_width, logical_height);
+#endif
 #ifdef __3DS__
     if (is_n3ds_top) {
         // Undo the uniform scale that SDL computed for the logical size
@@ -341,7 +356,7 @@ int platform_screen_resize(int pixel_width, int pixel_height)
 
     setting_set_display(setting_fullscreen(), logical_width, logical_height);
     SDL.texture = SDL_CreateTexture(SDL.renderer,
-        SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
+        screen_texture_format(), SDL_TEXTUREACCESS_STREAMING,
         logical_width, logical_height);
 
     if (SDL.texture) {
@@ -524,9 +539,37 @@ void platform_screen_recreate_texture(void)
         SDL_GetWindowDisplayMode(SDL.window, &mode);
         screen_set_resolution(scale_pixels_to_logical_x(mode.w), scale_pixels_to_logical_y(mode.h));
         SDL.texture = SDL_CreateTexture(SDL.renderer,
-            SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
+            screen_texture_format(), SDL_TEXTUREACCESS_STREAMING,
             screen_width(), screen_height());
     }
+}
+#endif
+
+#ifdef __vita__
+static void update_screen_texture(void)
+{
+    void *pixels;
+    int pitch;
+    if (SDL_LockTexture(SDL.texture, NULL, &pixels, &pitch) != 0) {
+        SDL_Log("Unable to lock screen texture, falling back to SDL_UpdateTexture: %s", SDL_GetError());
+        SDL_UpdateTexture(SDL.texture, NULL, graphics_canvas(), screen_width() * (int) sizeof(color_t));
+        return;
+    }
+
+    const uint8_t *src = (const uint8_t *) graphics_canvas();
+    uint8_t *dst = (uint8_t *) pixels;
+    int src_pitch = screen_width() * (int) sizeof(color_t);
+    for (int y = 0; y < screen_height(); y++) {
+        memcpy(dst, src, (size_t) src_pitch);
+        src += src_pitch;
+        dst += pitch;
+    }
+    SDL_UnlockTexture(SDL.texture);
+}
+#else
+static void update_screen_texture(void)
+{
+    SDL_UpdateTexture(SDL.texture, NULL, graphics_canvas(), screen_width() * (int) sizeof(color_t));
 }
 #endif
 
@@ -538,9 +581,7 @@ void platform_screen_clear(void)
 void platform_screen_update(void)
 {
     SDL_RenderClear(SDL.renderer);
-#ifndef __vita__
-    SDL_UpdateTexture(SDL.texture, NULL, graphics_canvas(), screen_width() * 4);
-#endif
+    update_screen_texture();
     SDL_RenderCopy(SDL.renderer, SDL.texture, NULL, NULL);
 #ifdef PLATFORM_USE_SOFTWARE_CURSOR
 #ifdef __3DS__
@@ -594,13 +635,7 @@ int system_is_fullscreen_only(void)
 
 color_t *system_create_framebuffer(int width, int height)
 {
-#ifdef __vita__
-    int pitch;
-    SDL_LockTexture(SDL.texture, NULL, (void **) &framebuffer, &pitch);
-    SDL_UnlockTexture(SDL.texture);
-#else
     free(framebuffer);
     framebuffer = (color_t *) malloc((size_t) width * height * sizeof(color_t));
-#endif
     return framebuffer;
 }

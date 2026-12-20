@@ -11,7 +11,7 @@
 
 # Generated resources
 src/platform/version.c
-res/version.rc
+res/windows/version.rc
 res/version.txt
 res/julius.icns
 res/shell.html
