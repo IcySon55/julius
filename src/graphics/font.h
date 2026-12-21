@@ -25,6 +25,14 @@ typedef enum {
     // emboss (dark shadow at +1,+1, white stroke on top) so highlighted rows
     // match the rest of the dialog. Desktop ignores it.
     FONT_MEDIUM_WHITE,
+    // Even skinnier FONT_NORMAL_GREEN-bitmap variants at a stronger squeeze
+    // (see font.c's SMALL_X_SCALE) for bottom-screen spots where even the
+    // medium font does not fit. GREEN matches FONT_MEDIUM_GREEN's emboss
+    // (and color tinting), BLACK draws the stroke in flat black, WHITE uses
+    // FONT_MEDIUM_WHITE's emboss. Desktop ignores them.
+    FONT_SMALL_GREEN,
+    FONT_SMALL_BLACK,
+    FONT_SMALL_WHITE,
     FONT_TYPES_MAX
 } font_t;
 

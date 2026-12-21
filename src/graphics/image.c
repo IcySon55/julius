@@ -907,10 +907,13 @@ void image_draw_letter(font_t font, int letter_id, int x, int y, color_t color)
         return;
     }
 #ifdef __3DS__
-    if (font == FONT_MEDIUM_GREEN || font == FONT_MEDIUM_WHITE) {
+    if (font == FONT_MEDIUM_GREEN || font == FONT_MEDIUM_WHITE ||
+        font == FONT_SMALL_GREEN || font == FONT_SMALL_BLACK || font == FONT_SMALL_WHITE) {
         const font_definition *def = font_definition_for(font);
         int x_scale = def->x_scale_percent > 0 ? def->x_scale_percent : 100;
         int y_scale = def->y_scale_percent > 0 ? def->y_scale_percent : 100;
+        // Only FONT_MEDIUM_WHITE has light-on-dark glyphs (the white set);
+        // every other scaled font resamples the green set's dark strokes.
         const int light_stroke = font == FONT_MEDIUM_WHITE;
         if (x_scale == 100 && y_scale == 100) {
             // Full size: render exactly as the base font does below (flat
@@ -933,12 +936,22 @@ void image_draw_letter(font_t font, int letter_id, int x, int y, color_t color)
             const int emboss = 1;
             switch (font) {
                 case FONT_MEDIUM_WHITE:
+                case FONT_SMALL_WHITE:
                     draw_uncompressed(&scaled_img, g->pixels,
                         x + emboss, y + emboss, 0x311c10, DRAW_TYPE_BLEND_ALPHA);
                     draw_uncompressed(&scaled_img, g->pixels, x, y, COLOR_WHITE,
                         DRAW_TYPE_BLEND_ALPHA);
                     break;
+                case FONT_SMALL_BLACK:
+                    // Same highlight pass as the green emboss, but a flat
+                    // black stroke for spots on light backgrounds.
+                    draw_uncompressed(&scaled_img, g->pixels,
+                        x + emboss, y + emboss, 0xe7cfad, DRAW_TYPE_BLEND_ALPHA);
+                    draw_uncompressed(&scaled_img, g->pixels, x, y, 0x000000,
+                        DRAW_TYPE_BLEND_ALPHA);
+                    break;
                 case FONT_MEDIUM_GREEN:
+                case FONT_SMALL_GREEN:
                 default:
                     // A color tints the stroke (the file dialog's pressed row)
                     // and switches to the white font's emboss style. Drawing

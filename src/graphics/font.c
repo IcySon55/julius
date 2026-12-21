@@ -148,6 +148,11 @@ static const int CHAR_TO_FONT_IMAGE_GREEK[] = {
 #define MEDIUM_GREEN_X_SCALE 89
 #define MEDIUM_GREEN_Y_SCALE 100
 
+// The FONT_SMALL_* variants: the same FONT_NORMAL_GREEN glyph bitmaps as
+// FONT_MEDIUM_GREEN, squeezed harder for bottom-screen spots the medium font
+// cannot fit.
+#define SMALL_X_SCALE 69
+
 static const font_definition DEFINITIONS_DEFAULT[] = {
     {FONT_NORMAL_PLAIN,   0, 0, 6, 1, 11, 100, 100, image_y_offset_default},
     {FONT_NORMAL_BLACK, 134, 0, 6, 0, 11, 100, 100, image_y_offset_default},
@@ -160,7 +165,10 @@ static const font_definition DEFINITIONS_DEFAULT[] = {
     {FONT_NORMAL_GREEN,1072, 0, 6, 0, 11, 100, 100, image_y_offset_default},
     {FONT_NORMAL_BROWN, 1206, 0, 6, 0, 11, 100, 100, image_y_offset_default},
     {FONT_MEDIUM_GREEN, 1072, 0, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_default},
-    {FONT_MEDIUM_WHITE, 268, 0, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_default}
+    {FONT_MEDIUM_WHITE, 268, 0, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_default},
+    {FONT_SMALL_GREEN, 1072, 0, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_default},
+    {FONT_SMALL_BLACK, 1072, 0, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_default},
+    {FONT_SMALL_WHITE, 1072, 0, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_default}
 };
 
 static const font_definition DEFINITIONS_EASTERN[] = {
@@ -175,7 +183,10 @@ static const font_definition DEFINITIONS_EASTERN[] = {
     {FONT_NORMAL_GREEN,1072, 0, 6, 0, 11, 100, 100, image_y_offset_eastern},
     {FONT_NORMAL_BROWN, 1206, 0, 6, 0, 11, 100, 100, image_y_offset_eastern},
     {FONT_MEDIUM_GREEN, 1072, 0, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_default},
-    {FONT_MEDIUM_WHITE, 268, 0, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_eastern}
+    {FONT_MEDIUM_WHITE, 268, 0, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_eastern},
+    {FONT_SMALL_GREEN, 1072, 0, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_eastern},
+    {FONT_SMALL_BLACK, 1072, 0, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_eastern},
+    {FONT_SMALL_WHITE, 1072, 0, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_eastern}
 };
 
 static const font_definition DEFINITIONS_CYRILLIC[] = {
@@ -190,7 +201,10 @@ static const font_definition DEFINITIONS_CYRILLIC[] = {
     {FONT_NORMAL_GREEN, 1264, 0, 6, 0, 11, 100, 100, image_y_offset_cyrillic_normal_colored},
     {FONT_NORMAL_BROWN, 1422, 0, 6, 0, 11, 100, 100, image_y_offset_cyrillic_normal_brown},
     {FONT_MEDIUM_GREEN, 1264, 0, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_cyrillic_normal_colored},
-    {FONT_MEDIUM_WHITE, 316, 0, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_cyrillic_normal_colored}
+    {FONT_MEDIUM_WHITE, 316, 0, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_cyrillic_normal_colored},
+    {FONT_SMALL_GREEN, 1264, 0, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_cyrillic_normal_colored},
+    {FONT_SMALL_BLACK, 1264, 0, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_cyrillic_normal_colored},
+    {FONT_SMALL_WHITE, 1264, 0, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_cyrillic_normal_colored}
 };
 
 static const font_definition DEFINITIONS_GREEK[] = {
@@ -205,7 +219,10 @@ static const font_definition DEFINITIONS_GREEK[] = {
     {FONT_NORMAL_GREEN, 1192, 0, 6, 0, 11, 100, 100, image_y_offset_greek},
     {FONT_NORMAL_BROWN, 1341, 0, 6, 0, 11, 100, 100, image_y_offset_greek},
     {FONT_MEDIUM_GREEN, 1192, 0, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_greek},
-    {FONT_MEDIUM_WHITE, 298, 0, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_greek}
+    {FONT_MEDIUM_WHITE, 298, 0, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_greek},
+    {FONT_SMALL_GREEN, 1192, 0, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_greek},
+    {FONT_SMALL_BLACK, 1192, 0, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_greek},
+    {FONT_SMALL_WHITE, 1192, 0, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_greek}
 };
 
 static const font_definition DEFINITIONS_TRADITIONAL_CHINESE[] = {
@@ -220,7 +237,10 @@ static const font_definition DEFINITIONS_TRADITIONAL_CHINESE[] = {
     {FONT_NORMAL_GREEN, 1072, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS, 6, 0, 15, 100, 100, image_y_offset_chinese},
     {FONT_NORMAL_BROWN, 1206, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS, 6, 0, 15, 100, 100, image_y_offset_chinese},
     {FONT_MEDIUM_GREEN, 1072, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_chinese},
-    {FONT_MEDIUM_WHITE, 268, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_chinese}
+    {FONT_MEDIUM_WHITE, 268, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_chinese},
+    {FONT_SMALL_GREEN, 1072, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_chinese},
+    {FONT_SMALL_BLACK, 1072, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_chinese},
+    {FONT_SMALL_WHITE, 1072, IMAGE_FONT_MULTIBYTE_TRAD_CHINESE_MAX_CHARS, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_chinese}
 };
 
 static const font_definition DEFINITIONS_SIMPLIFIED_CHINESE[] = {
@@ -235,7 +255,10 @@ static const font_definition DEFINITIONS_SIMPLIFIED_CHINESE[] = {
     {FONT_NORMAL_GREEN, 1072, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS, 6, 0, 15, 100, 100, image_y_offset_chinese},
     {FONT_NORMAL_BROWN, 1206, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS, 6, 0, 15, 100, 100, image_y_offset_chinese},
     {FONT_MEDIUM_GREEN, 1072, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_chinese},
-    {FONT_MEDIUM_WHITE, 268, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_none}
+    {FONT_MEDIUM_WHITE, 268, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_none},
+    {FONT_SMALL_GREEN, 1072, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_chinese},
+    {FONT_SMALL_BLACK, 1072, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_chinese},
+    {FONT_SMALL_WHITE, 1072, IMAGE_FONT_MULTIBYTE_SIMP_CHINESE_MAX_CHARS, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_chinese}
 };
 
 static const font_definition DEFINITIONS_KOREAN[] = {
@@ -250,7 +273,10 @@ static const font_definition DEFINITIONS_KOREAN[] = {
     {FONT_NORMAL_GREEN, 1072, 0, 6, 0, 11, 100, 100, image_y_offset_korean},
     {FONT_NORMAL_BROWN, 1206, 0, 6, 0, 11, 100, 100, image_y_offset_korean},
     {FONT_MEDIUM_GREEN, 1072, 0, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_korean},
-    {FONT_MEDIUM_WHITE, 268, 0, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_korean}
+    {FONT_MEDIUM_WHITE, 268, 0, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_korean},
+    {FONT_SMALL_GREEN, 1072, 0, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_korean},
+    {FONT_SMALL_BLACK, 1072, 0, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_korean},
+    {FONT_SMALL_WHITE, 1072, 0, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_korean}
 };
 
 static const font_definition DEFINITIONS_JAPANESE[] = {
@@ -265,7 +291,10 @@ static const font_definition DEFINITIONS_JAPANESE[] = {
     {FONT_NORMAL_GREEN, 1072, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS, 6, 0, 11, 100, 100, image_y_offset_japanese},
     {FONT_NORMAL_BROWN, 1206, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS, 6, 0, 11, 100, 100, image_y_offset_japanese},
     {FONT_MEDIUM_GREEN, 1072, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_japanese},
-    {FONT_MEDIUM_WHITE, 268, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_japanese}
+    {FONT_MEDIUM_WHITE, 268, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS, 6, 0, 11, MEDIUM_GREEN_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_japanese},
+    {FONT_SMALL_GREEN, 1072, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_japanese},
+    {FONT_SMALL_BLACK, 1072, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_japanese},
+    {FONT_SMALL_WHITE, 1072, IMAGE_FONT_MULTIBYTE_JAPANESE_MAX_CHARS, 6, 0, 11, SMALL_X_SCALE, MEDIUM_GREEN_Y_SCALE, image_y_offset_japanese}
 };
 
 enum {
