@@ -78,6 +78,11 @@
 #define MSG_BTN_Y 204
 #define MSG_HELP_X 11
 #define MSG_CLOSE_X 283
+// City dialog bottom-row placement: the advisor button bitmap is 28x28 and
+// sits 11px from the left and bottom edges; the 24x24 close icon lines up
+// with it (1px above the list's shared button row).
+#define MSG_DLG_ADVISOR_Y (N3DS_BOTTOM_HEIGHT - 11 - 28)
+#define MSG_DLG_CLOSE_Y (MSG_BTN_Y - 1)
 
 // In-game bottom-screen layout: minimap on the left, control buttons on the right.
 // The minimap lives in the large diamond slot cut into the backdrop (apex at the
@@ -91,28 +96,23 @@
 // pixels equal to this are cutouts and are left as-is (the black fill below).
 #define BACKDROP_TRANSPARENT 0xf700ff
 
-// Bottom-screen dialogs have narrow title bars: shrink the large title font
-// one step when the title would not fit, so long strings stay readable
-// instead of being ellipsized away.
+// Bottom-screen dialogs have narrow title bars: the medium-green font keeps
+// every title on one line without shrinking or ellipsizing.
 static void bottom_title_draw(int group, int id, int y)
 {
-    int x = 16;
-    int width = 288;
-    font_t font = lang_text_get_width(group, id, FONT_LARGE_BLACK) <= width ?
-        FONT_LARGE_BLACK : FONT_NORMAL_BLACK;
-    lang_text_draw_centered(group, id, x, y, width, font);
+    lang_text_draw_centered(group, id, 16, y, 288, FONT_MEDIUM_GREEN);
 }
 
 static void bottom_title_text_draw(const uint8_t *str, int y)
 {
-    int width = 288;
-    int text_w = text_get_width(str, FONT_LARGE_BLACK);
-    font_t font = FONT_LARGE_BLACK;
-    if (text_w > width) {
-        font = FONT_NORMAL_BLACK;
-        text_w = text_get_width(str, font);
-    }
-    text_draw_centered(str, (N3DS_BOTTOM_WIDTH - text_w) / 2, y, width, font, 0);
+    text_draw_centered(str, 16, y, 288, FONT_MEDIUM_GREEN, 0);
+}
+
+// The city message dialog's title always uses the smaller font at the file
+// dialog's title position, which fits every alert title on the narrow bar.
+static void bottom_message_title_draw(const uint8_t *str)
+{
+    text_draw_centered(str, 16, 16, 288, FONT_MEDIUM_GREEN, 0);
 }
 
 static const struct {
@@ -132,7 +132,16 @@ static SDL_Renderer *renderer;
 static SDL_Texture *texture;
 static n3ds_bottom_screen_menu_callback menu_callback;
 static n3ds_bottom_screen_dialog_callback dialog_callback;
-static color_t saved_canvas[N3DS_BOTTOM_WIDTH * N3DS_BOTTOM_HEIGHT];
+// The bottom UI is painted onto the engine canvas (the top screen's buffer),
+// starting at its top-left corner, and draw_content() saves/restores the area
+// it touches. Drawing may legitimately overflow the bottom screen's bounds by
+// a tile or so (e.g. the menubar strip's last 24px tile at x=312), and such a
+// spill lands on top-screen pixels the save/restore would otherwise miss,
+// leaving a fragment of bottom-screen UI on the map. The saved band is wider
+// than the bottom screen to sweep those spills away too.
+#define SAVED_CANVAS_MARGIN 160
+#define SAVED_CANVAS_WIDTH (N3DS_BOTTOM_WIDTH + SAVED_CANVAS_MARGIN)
+static color_t saved_canvas[SAVED_CANVAS_WIDTH * N3DS_BOTTOM_HEIGHT];
 static int menu_visible;
 static int dialog_visible;
 static int city_visible;
@@ -344,7 +353,10 @@ static int fd_down_y;
 static int fd_drag_start;
 static int fd_drag_scroll;
 static int fd_drag_moved;
-static scrollbar_type fd_scrollbar = {271, FD_LIST_Y, FD_ROWS * FD_ROW_H, 0, FD_ROWS, 0, 0};
+// The scrollbar runs the full height of the sunken list panel it belongs to
+// (FD_PANEL_BLOCKS 16px blocks = 128px), not just the FD_ROWS*FD_ROW_H (117px)
+// strip of rows inside it.
+static scrollbar_type fd_scrollbar = {271, FD_LIST_Y, FD_PANEL_BLOCKS * BLOCK_SIZE, 0, FD_ROWS, 0, 0};
 // Note: FD_ROWS*FD_ROW_H (117) is the visible list height in pixels; the
 // sunken panel behind it is FD_PANEL_BLOCKS (8) 16px blocks = 128px, which
 // covers it.
@@ -380,14 +392,14 @@ static int message_dialog_advisor_image_id(int advisor)
 // message list's: advisor/help at the left, close at the right.
 static int message_dialog_advisor_at(int x, int y)
 {
-    return x >= MSG_HELP_X && x < MSG_HELP_X + 27 && y >= MSG_BTN_Y - 2 &&
-        y < MSG_BTN_Y + 29;
+    return x >= MSG_HELP_X && x < MSG_HELP_X + 28 &&
+        y >= MSG_DLG_ADVISOR_Y - 2 && y < MSG_DLG_ADVISOR_Y + 31;
 }
 
 static int message_dialog_close_at(int x, int y)
 {
-    return x >= MSG_CLOSE_X && x < MSG_CLOSE_X + 24 && y >= MSG_BTN_Y - 2 &&
-        y < MSG_BTN_Y + 26;
+    return x >= MSG_CLOSE_X && x < MSG_CLOSE_X + 24 &&
+        y >= MSG_DLG_CLOSE_Y - 2 && y < MSG_DLG_CLOSE_Y + 26;
 }
 
 static int quit_dialog_button_at(int x, int y)
@@ -818,33 +830,137 @@ static void draw_loading(void)
     graphics_fill_rect(bar_x, bar_y, bar_width * loading_progress / 100, 11, COLOR_FONT_YELLOW);
 }
 
+static void draw_sunken_panel(int x, int y, int w, int h_blocks);
+
+// City alert dialog: the file dialog's sunken text area + scrollbar geometry
+// (minus the name field). The panel starts where the file dialog's name field
+// starts and its right edge meets the scrollbar at x=271; the 10 whole 16px
+// blocks end above the advisor/close button row. Like the desktop dialog, the
+// date line sits pinned at the top inside the box and only the body scrolls.
+#define MSG_DLG_PANEL_X FD_PANEL_X
+#define MSG_DLG_PANEL_Y FD_NAME_Y
+#define MSG_DLG_PANEL_W FD_PANEL_W
+#define MSG_DLG_PANEL_BLOCKS 10
+#define MSG_DLG_PAD 6
+// Height reserved inside the box for the pinned date line.
+#define MSG_DLG_DATE_ROW 20
+#define MSG_DLG_FONT FONT_MEDIUM_WHITE
+// text_draw_multiline advances one line by line_height + 5 per line; the
+// small font's 9px line_height is floored to 11 by the multiline floor, so
+// the pitch is 16. Scroll steps and drag shifts are whole lines.
+#define MSG_DLG_PITCH 16
+
+static int dialog_msg_lines_in_view(void)
+{
+    return (MSG_DLG_PANEL_BLOCKS * BLOCK_SIZE - MSG_DLG_DATE_ROW - 4) /
+        MSG_DLG_PITCH;
+}
+
+static int dialog_msg_scroll;
+static int dialog_msg_pressed_arrow;
+static int dialog_msg_drag_armed;
+static int dialog_msg_drag_start;
+static int dialog_msg_drag_scroll;
+static int dialog_msg_drag_moved;
+static scrollbar_type dialog_msg_scrollbar = {
+    FD_PANEL_X + FD_PANEL_W, MSG_DLG_PANEL_Y,
+    MSG_DLG_PANEL_BLOCKS * BLOCK_SIZE, 0, 1, 0, 0
+};
+
+static void dialog_msg_clamp_scroll(void)
+{
+    int lines = text_measure_multiline(dialog_body_text,
+        MSG_DLG_PANEL_W - 2 * MSG_DLG_PAD, MSG_DLG_FONT, 0);
+    int max = lines - dialog_msg_lines_in_view();
+    if (max < 0) {
+        max = 0;
+    }
+    if (dialog_msg_scroll < 0) {
+        dialog_msg_scroll = 0;
+    }
+    if (dialog_msg_scroll > max) {
+        dialog_msg_scroll = max;
+    }
+}
+
+// -1 = up arrow, +1 = down arrow, 0 = not on the scrollbar's buttons.
+static int dialog_msg_arrow_at(int x, int y)
+{
+    if (x < dialog_msg_scrollbar.x || x >= dialog_msg_scrollbar.x + 39) {
+        return 0;
+    }
+    if (y >= dialog_msg_scrollbar.y && y < dialog_msg_scrollbar.y + 26) {
+        return -1;
+    }
+    if (y >= dialog_msg_scrollbar.y + dialog_msg_scrollbar.height - 26 &&
+        y < dialog_msg_scrollbar.y + dialog_msg_scrollbar.height) {
+        return 1;
+    }
+    return 0;
+}
+
 static void draw_quit_dialog(void)
 {
     outer_panel_draw(0, 0, N3DS_BOTTOM_WIDTH / BLOCK_SIZE, N3DS_BOTTOM_HEIGHT / BLOCK_SIZE);
     if (dialog_message_mode) {
-        // City message dialog: message-list styling, with the advisor (or help)
-        // icon bottom-left and the close icon bottom-right instead of the quit
-        // dialog's centered OK button.
-        bottom_title_text_draw(dialog_title_text, 30);
-        lang_text_draw_month_year_max_width(dialog_month, dialog_year, 24, 58,
-            272, FONT_SMALL_PLAIN, COLOR_BLACK);
-        text_draw_multiline(dialog_body_text, 24, 78, 272, FONT_SMALL_PLAIN,
-            COLOR_BLACK);
+        // City alert dialog, styled like the file dialog minus the name field:
+        // a sunken text area with the engine scrollbar widget (arrows + dot)
+        // beside it, and the advisor (or help) icon bottom-left and the close
+        // icon bottom-right instead of the file dialog's OK/Cancel pair.
+        bottom_message_title_draw(dialog_title_text);
+        draw_sunken_panel(MSG_DLG_PANEL_X, MSG_DLG_PANEL_Y, MSG_DLG_PANEL_W,
+            MSG_DLG_PANEL_BLOCKS);
+        // Desktop colors (smaller sizes): the date and body inside the
+        // sunken box are white, like the desktop dialog's FONT_NORMAL_WHITE
+        // text; only the body scrolls, the date stays pinned at the top.
+        lang_text_draw_month_year_max_width(dialog_month, dialog_year,
+            MSG_DLG_PANEL_X + MSG_DLG_PAD, MSG_DLG_PANEL_Y + MSG_DLG_PAD,
+            MSG_DLG_PANEL_W - 2 * MSG_DLG_PAD, MSG_DLG_FONT, COLOR_WHITE);
+        graphics_set_clip_rectangle(MSG_DLG_PANEL_X + 2,
+            MSG_DLG_PANEL_Y + MSG_DLG_DATE_ROW,
+            MSG_DLG_PANEL_W - 4,
+            MSG_DLG_PANEL_BLOCKS * BLOCK_SIZE - MSG_DLG_DATE_ROW);
+        text_draw_multiline(dialog_body_text, MSG_DLG_PANEL_X + MSG_DLG_PAD,
+            MSG_DLG_PANEL_Y + MSG_DLG_DATE_ROW + 4 -
+                dialog_msg_scroll * MSG_DLG_PITCH,
+            MSG_DLG_PANEL_W - 2 * MSG_DLG_PAD, MSG_DLG_FONT, COLOR_WHITE);
+        graphics_reset_clip_rectangle();
+
+        // Scrollbar only appears when the body overflows (scrollbar_draw's
+        // max_scroll_position check); it scrolls one text line per step.
+        dialog_msg_scrollbar.elements_in_view = dialog_msg_lines_in_view();
+        scrollbar_update_total_elements(&dialog_msg_scrollbar,
+            text_measure_multiline(dialog_body_text,
+                MSG_DLG_PANEL_W - 2 * MSG_DLG_PAD, MSG_DLG_FONT, 0));
+        dialog_msg_scrollbar.scroll_position = dialog_msg_scroll;
+        scrollbar_draw(&dialog_msg_scrollbar);
+        if (dialog_msg_pressed_arrow != 0) {
+            // Pressed scroll arrow: overlay the +2 frame on the scrollbar
+            // widget's arrow (ib id 8 = up, 12 = down), like the file dialog.
+            int arrow_y = dialog_msg_pressed_arrow < 0
+                ? dialog_msg_scrollbar.y
+                : dialog_msg_scrollbar.y + dialog_msg_scrollbar.height - 26;
+            image_draw(image_group(GROUP_OK_CANCEL_SCROLL_BUTTONS) +
+                (dialog_msg_pressed_arrow < 0 ? 10 : 14),
+                dialog_msg_scrollbar.x, arrow_y);
+        }
         // Pressed buttons show the +2 frame, like image_button's IB_NORMAL.
+        // The advisor button (28x28) sits 11px from the left and bottom
+        // edges; the close icon lines up with it.
         image_draw(message_dialog_advisor_image_id(dialog_advisor) +
-            (pressed_button == 1 ? 2 : 0), MSG_HELP_X, MSG_BTN_Y);
+            (pressed_button == 1 ? 2 : 0), MSG_HELP_X, MSG_DLG_ADVISOR_Y);
         image_draw(image_group(GROUP_CONTEXT_ICONS) + 4 +
-            (pressed_button == 2 ? 2 : 0), MSG_CLOSE_X, MSG_BTN_Y);
+            (pressed_button == 2 ? 2 : 0), MSG_CLOSE_X, MSG_DLG_CLOSE_Y);
         return;
     }
     if (dialog_text_mode) {
         // Plain message dialog: string title, wrapped body, optional extra
         // line, and a single OK button centered at the bottom.
         bottom_title_text_draw(dialog_title_text, 30);
-        text_draw_multiline(dialog_body_text, 24, 78, 272, FONT_SMALL_PLAIN,
+        text_draw_multiline(dialog_body_text, 24, 78, 272, FONT_MEDIUM_GREEN,
             COLOR_BLACK);
         if (dialog_extra_text) {
-            text_draw_centered(dialog_extra_text, 32, 150, 256, FONT_SMALL_PLAIN,
+            text_draw_centered(dialog_extra_text, 32, 150, 256, FONT_MEDIUM_GREEN,
                 COLOR_BLACK);
         }
         image_draw(image_group(GROUP_OK_CANCEL_SCROLL_BUTTONS) +
@@ -854,7 +970,7 @@ static void draw_quit_dialog(void)
     }
     bottom_title_draw(dialog_title_group, dialog_title_id, 30);
     lang_text_draw_centered_colored(dialog_body_group, dialog_body_id, 32, 78, 256,
-        FONT_SMALL_PLAIN, COLOR_BLACK);
+        FONT_MEDIUM_GREEN, COLOR_BLACK);
 
     const int button_icon[] = {0, 4};
     for (int i = 0; i < 2; i++) {
@@ -1396,12 +1512,13 @@ static void draw_message_list(void)
         int image_offset = lang_msg->message_type == MESSAGE_TYPE_DISASTER ? 2 : 0;
         image_draw(image_group(GROUP_ARROW_MESSAGE_PROBLEMS) +
             (msg->is_read ? 15 : 14) + image_offset, MSG_PANEL_X + 4, y + 1);
-        // The small font has no white/red variants; tint explicitly.
+        // Tint the medium-green glyphs white/red explicitly: there are no
+        // white/red variants of the medium set.
         color_t font_color = row == message_list_pressed_row ? COLOR_FONT_RED
                                                              : COLOR_WHITE;
         lang_text_draw_month_year_max_width(msg->month, msg->year, MSG_DATE_X,
-            y + 3, MSG_TITLE_X - MSG_DATE_X - 4, FONT_SMALL_PLAIN, font_color);
-        text_draw(lang_msg->title.text, MSG_TITLE_X, y + 3, FONT_SMALL_PLAIN,
+            y + 3, MSG_TITLE_X - MSG_DATE_X - 4, FONT_MEDIUM_GREEN, font_color);
+        text_draw(lang_msg->title.text, MSG_TITLE_X, y + 3, FONT_MEDIUM_GREEN,
             font_color);
     }
     graphics_reset_clip_rectangle();
@@ -1415,8 +1532,11 @@ static void draw_message_list(void)
     // image_button's IB_NORMAL.
     image_draw(image_group(GROUP_CONTEXT_ICONS) +
         (message_list_pressed_button == 1 ? 2 : 0), MSG_HELP_X, MSG_BTN_Y);
-    text_draw_multiline(lang_get_string(63, 4), MSG_HELP_X + 29, MSG_BTN_Y + 2,
-        240, FONT_SMALL_PLAIN, COLOR_BLACK);
+    // The blurb spans the gap between the two corner buttons with 2px clear
+    // on either side (the 24x24 help icon ends at MSG_HELP_X + 24, the close
+    // icon starts at MSG_CLOSE_X).
+    text_draw_multiline(lang_get_string(63, 4), MSG_HELP_X + 24 + 2, MSG_BTN_Y + 2,
+        MSG_CLOSE_X - 2 - (MSG_HELP_X + 24 + 2), FONT_MEDIUM_GREEN, COLOR_BLACK);
     image_draw(image_group(GROUP_CONTEXT_ICONS) + 4 +
         (message_list_pressed_button == 2 ? 2 : 0), MSG_CLOSE_X, MSG_BTN_Y);
 }
@@ -1471,7 +1591,7 @@ static int fd_arrow_at(int x, int y)
 
 // OK/Cancel buttons: the pair's right edge aligns with the list panel's
 // right edge (FD_PANEL_X + FD_PANEL_W = 271), keeping the desktop's 9px gap.
-#define FD_BTN_Y 196
+#define FD_BTN_Y 198
 #define FD_BTN_W 39
 #define FD_BTN_CANCEL_X (FD_PANEL_X + FD_PANEL_W - FD_BTN_W)
 #define FD_BTN_OK_X (FD_BTN_CANCEL_X - 9 - FD_BTN_W)
@@ -1595,13 +1715,13 @@ static void draw_file_dialog(void)
     // Same title look as the message-list template: the smaller font, which
     // leaves room between the frame and the name field (a large-font title
     // collides with it).
-    lang_text_draw_centered(43, title_id, 16, 16, 288, FONT_NORMAL_BLACK);
+    lang_text_draw_centered(43, title_id, 16, 16, 288, FONT_MEDIUM_GREEN);
 
     // Name field: two blocks tall like the desktop input_box, so the
     // sunken panel gets its full top and bottom bevel gradients.
     draw_sunken_panel(FD_PANEL_X, FD_NAME_Y, FD_PANEL_W, 2);
     text_draw_ellipsized(fd_typed, FD_PANEL_X + 6, FD_NAME_Y + 11,
-        FD_PANEL_W - 12, FONT_NORMAL_WHITE, 0);
+        FD_PANEL_W - 12, FONT_MEDIUM_WHITE, 0);
 
     // File list in a sunken panel, like the message list. The panel is a whole
     // number of 16px blocks; the rows themselves use the smaller medium-green
@@ -1648,9 +1768,9 @@ static void draw_file_dialog(void)
         image_draw(ok_cancel_base + (fd_pressed_arrow < 0 ? 10 : 14),
             fd_scrollbar.x, arrow_y);
     }
-    int proceed_w = lang_text_get_width(43, 5, FONT_NORMAL_BLACK);
-    lang_text_draw(43, 5, FD_BTN_OK_X - 10 - proceed_w, FD_BTN_Y + 6,
-        FONT_NORMAL_BLACK);
+    int proceed_w = lang_text_get_width(43, 5, FONT_MEDIUM_GREEN);
+    lang_text_draw(43, 5, FD_BTN_OK_X - 10 - proceed_w, FD_BTN_Y + 8,
+        FONT_MEDIUM_GREEN);
 }
 
 // Blits a 0xRRGGBB pixel array (generated header) onto the canvas, skipping
@@ -1721,34 +1841,56 @@ static void draw_build_menu(void)
         // both in the scaled green font (desktop centers the label; the
         // row is wider here).
         const int text_y = y + 5;
-        if (type == BUILDING_MENU_SMALL_TEMPLES || type == BUILDING_MENU_LARGE_TEMPLES) {
-            // Submenu entries read as a single "all temples" style label,
-            // same as the desktop menu item.
-            text_draw(translation_for(TR_BUILD_ALL_TEMPLES), BUILD_MENU_ROW_X + 5, text_y,
-                FONT_MEDIUM_GREEN, 0);
-        } else {
-            lang_text_draw(28, type, BUILD_MENU_ROW_X + 6, text_y, FONT_MEDIUM_GREEN);
-        }
-        // Cost on the right, like the desktop menu item.
+
+        // Compose the cost string first: the label must fit in the space
+        // left of it. The string is composed exactly like text_draw_money's
+        // ("@<digits> " + the locale's money postfix); composing it here lets
+        // the same string be both measured and drawn.
+        uint8_t cost_str[32];
+        int cost_str_len = 0;
         int cost_type = type == BUILDING_DRAGGABLE_RESERVOIR ? BUILDING_RESERVOIR : type;
         int cost = model_get_building(cost_type)->cost;
         if (type == BUILDING_FORT) {
             cost = 0;
         }
         if (cost) {
-            // Right-align the cost to the row's right edge. The string is
-            // composed exactly like text_draw_money's ("@<digits> " + the
-            // locale's money postfix); composing it here lets the same string
-            // be both measured and drawn.
-            uint8_t cost_str[32];
             int len = string_from_int(cost_str, cost, 0);
             cost_str[len++] = ' ';
             const uint8_t *money_postfix = locale_translate_money_dn()
                 ? lang_get_string(6, 0) : (const uint8_t *) "Dn";
             string_copy(money_postfix, cost_str + len, sizeof(cost_str) - len - 1);
-            text_draw(cost_str,
-                row_end - 3 - text_get_width(cost_str, FONT_MEDIUM_GREEN),
-                text_y, FONT_MEDIUM_GREEN, 0);
+            cost_str_len = len + string_length(money_postfix);
+        }
+        int cost_w = cost_str_len != 0 ?
+            text_get_width(cost_str, FONT_MEDIUM_GREEN) : 0;
+
+        // Mirrors desktop build_menu.c's is_all_button(): the cycling
+        // "all temples" label appears only on the cycling entry inside a
+        // temple submenu; on the religion page the two entries are named by
+        // their language-text building names (Small/Large temple).
+        const uint8_t *label;
+        int label_x;
+        if ((type == BUILDING_MENU_SMALL_TEMPLES &&
+                build_menu_submenu == BUILD_MENU_SMALL_TEMPLES) ||
+            (type == BUILDING_MENU_LARGE_TEMPLES &&
+                build_menu_submenu == BUILD_MENU_LARGE_TEMPLES)) {
+            label = translation_for(TR_BUILD_ALL_TEMPLES);
+            label_x = BUILD_MENU_ROW_X + 5;
+        } else {
+            label = lang_get_string(28, type);
+            label_x = BUILD_MENU_ROW_X + 6;
+        }
+        // Long names ("Auxiliaries - Javelin", the governor's houses,
+        // "Military academy") drop to the skinnier SMALL font when they
+        // cannot fit between the label's start and the cost.
+        int available = row_end - 3 - cost_w - label_x;
+        font_t label_font = text_get_width(label, FONT_MEDIUM_GREEN) <= available ?
+            FONT_MEDIUM_GREEN : FONT_SMALL_GREEN;
+        text_draw(label, label_x, text_y, label_font, 0);
+
+        // Cost on the right, like the desktop menu item.
+        if (cost_str_len != 0) {
+            text_draw(cost_str, row_end - 3 - cost_w, text_y, FONT_MEDIUM_GREEN, 0);
         }
     }
 }
@@ -1880,7 +2022,7 @@ static void draw_content(void)
 {
     graphics_reset_dialog();
     graphics_reset_clip_rectangle();
-    graphics_save_to_buffer(0, 0, N3DS_BOTTOM_WIDTH, N3DS_BOTTOM_HEIGHT, saved_canvas);
+    graphics_save_to_buffer(0, 0, SAVED_CANVAS_WIDTH, N3DS_BOTTOM_HEIGHT, saved_canvas);
     graphics_fill_rect(0, 0, N3DS_BOTTOM_WIDTH, N3DS_BOTTOM_HEIGHT, COLOR_BLACK);
 
     if (dialog_visible || city_visible) {
@@ -1913,7 +2055,7 @@ static void draw_content(void)
 
     int result = SDL_UpdateTexture(texture, NULL, graphics_canvas(),
         screen_width() * (int) sizeof(color_t));
-    graphics_draw_from_buffer(0, 0, N3DS_BOTTOM_WIDTH, N3DS_BOTTOM_HEIGHT, saved_canvas);
+    graphics_draw_from_buffer(0, 0, SAVED_CANVAS_WIDTH, N3DS_BOTTOM_HEIGHT, saved_canvas);
     graphics_reset_clip_rectangle();
     graphics_reset_dialog();
     if (result != 0) {
@@ -2082,6 +2224,8 @@ int n3ds_bottom_screen_show_message_dialog(int month, int year,
     dialog_year = year;
     dialog_advisor = advisor;
     dialog_callback = callback;
+    dialog_msg_scroll = 0;
+    dialog_msg_pressed_arrow = 0;
     focused_button = 0;
     pressed_button = 0;
     render_pending = 1;
@@ -2477,7 +2621,7 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
                     // (deferred pattern, like the new-career dialog's input
                     // box). Opening it here directly lost the pre-filled text.
                     keyboard_start_capture_deferred(fd_typed, FILE_NAME_MAX, 0,
-                        FD_PANEL_W - 8, FONT_SMALL_PLAIN);
+                        FD_PANEL_W - 8, FONT_MEDIUM_WHITE);
                     fd_keyboard_pending = 1;
                 } else {
                     int row = fd_row_at(fd_down_x, fd_down_y);
@@ -2632,6 +2776,61 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
     }
 
     if (in_bounds) {
+        if (dialog_visible && dialog_message_mode) {
+            // City alert dialog scroll gestures: drag the sunken body or tap
+            // the scrollbar's arrows. Taps on the advisor/close buttons and
+            // plain taps fall through to the generic press/release flow below.
+            if (event_type == SDL_FINGERDOWN) {
+                dialog_msg_drag_start = y;
+                dialog_msg_drag_scroll = dialog_msg_scroll;
+                dialog_msg_drag_moved = 0;
+                // Arm dragging only away from the bottom button row, so a
+                // wobbly press on advisor/close does not scroll the body.
+                dialog_msg_drag_armed =
+                    !message_dialog_advisor_at(x, y) &&
+                    !message_dialog_close_at(x, y);
+                int direction = dialog_msg_arrow_at(x, y);
+                if (direction != 0) {
+                    dialog_msg_scroll += direction;
+                    dialog_msg_clamp_scroll();
+                    dialog_msg_pressed_arrow = direction;
+                    render_pending = 1;
+                }
+            } else if (event_type == SDL_FINGERMOTION) {
+                if (dialog_msg_drag_armed) {
+                    int delta = dialog_msg_drag_start - y;
+                    if ((delta < 0 ? -delta : delta) > 6) {
+                        dialog_msg_drag_moved = 1;
+                    }
+                    if (dialog_msg_drag_moved) {
+                        int shift =
+                            (2 * delta + MSG_DLG_PITCH) /
+                            (2 * MSG_DLG_PITCH);
+                        dialog_msg_scroll = dialog_msg_drag_scroll + shift;
+                        dialog_msg_clamp_scroll();
+                        dialog_msg_pressed_arrow = 0;
+                        render_pending = 1;
+                    }
+                }
+            } else {
+                // FINGERUP: a scroll gesture or arrow tap consumes the
+                // release; everything else falls through so the generic flow
+                // activates the advisor/close buttons.
+                if (dialog_msg_drag_moved) {
+                    render_pending = 1;
+                    return 1;
+                }
+                if (dialog_msg_pressed_arrow != 0) {
+                    if (dialog_msg_arrow_at(x, touch_last_y) ==
+                        dialog_msg_pressed_arrow) {
+                        sound_effect_play(SOUND_EFFECT_ICON);
+                    }
+                    dialog_msg_pressed_arrow = 0;
+                    render_pending = 1;
+                    return 1;
+                }
+            }
+        }
         if (dialog_visible) {
             button = quit_dialog_button_at(x, y);
         } else if (city_visible) {
