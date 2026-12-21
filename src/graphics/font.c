@@ -145,7 +145,7 @@ static const int CHAR_TO_FONT_IMAGE_GREEK[] = {
 // image.c's FONT_MEDIUM_GREEN path) to the nearest integer pixel width and
 // laid out by a fractional pen in text.c, so the font stays legible while
 // fitting the tighter bottom-screen layout.
-#define MEDIUM_GREEN_X_SCALE 89
+#define MEDIUM_GREEN_X_SCALE 81
 #define MEDIUM_GREEN_Y_SCALE 100
 
 // The FONT_SMALL_* variants: the same FONT_NORMAL_GREEN glyph bitmaps as

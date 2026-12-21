@@ -23,12 +23,12 @@
 // The green font's Latin glyphs are opaque bitmaps (top byte 0) whose emboss
 // — stroke, highlight and panel background — is baked into the RGB; only the
 // multibyte glyphs store a coverage mask in the top byte. The downscale
-// therefore resamples a *coverage* field (opaque pixels at full coverage)
-// bilinearly and replays the desktop's two-pass render at scale (light
-// highlight offset +1,+1, then the dark stroke on top, colors chosen at draw
-// time — the multibyte draw calls). The resampled glyph is cached per letter
-// as coverage<<24 pixels, the same format the multibyte blitters consume, so
-// each glyph is resampled once instead of every frame.
+// therefore resamples a *coverage* field by footprint (see
+// medium_green_sample_coverage) and replays the desktop's two-pass render at
+// scale (light highlight offset +1,+1, then the dark stroke on top, colors
+// chosen at draw time — the multibyte draw calls). The resampled glyph is
+// cached per letter as coverage<<24 pixels, the same format the multibyte
+// blitters consume, so each glyph is resampled once instead of every frame.
 #define MEDIUM_GREEN_CACHE_SIZE 32
 
 // Largest glyph this can decode (width * height); all font glyphs fit
@@ -39,49 +39,50 @@
 #define MIX_RB(src, dst, alpha) ((((src & 0xff00ff) * alpha + (dst & 0xff00ff) * (256 - alpha)) >> 8) & 0xff00ff)
 #define MIX_G(src, dst, alpha) ((((src & 0x00ff00) * alpha + (dst & 0x00ff00) * (256 - alpha)) >> 8) & 0x00ff00)
 
-// Bilinear sampling of the glyph grid, half-pixel-center (output pixel o
-// samples source coordinate (o + 0.5) * src_size / out_size - 0.5 and lerps
-// the 2x2 taps around it). Integer-only for the 3DS:
-//   num = (2*o + 1) * src_size - out_size;  den = 2 * out_size
-//   base = floor(num / den);  frac = num - base * den  (0..den-1)
-// Axis weights are frac * 256 / den and (den - frac) * 256 / den (each
-// 0..256); the tap weight products sum to exactly 65536 per output pixel.
-typedef struct {
-    int x0, y0;         // top-left tap of the 2x2 kernel
-    int wl, wr, wt, wb; // /256 weights of columns x0/x1 and rows y0/y1
-} medium_green_bilinear;
-
-static void medium_green_bilinear_at(int ox, int oy, int out_w, int out_h,
-    int sw, int sh, medium_green_bilinear *b)
+// Source-column range [lo, hi) that output column ox covers. floor() bounds
+// partition the source columns between neighbouring output pixels — each
+// source column belongs to exactly one of them — so a 1px stem can never be
+// painted into two output columns and thicken the glyph. The hi > lo guard
+// only matters if a glyph is ever upscaled, where a footprint is under one
+// source column wide.
+static void medium_green_footprint(int o, int out_size, int src_size, int *lo, int *hi)
 {
-    int num = (2 * ox + 1) * sw - out_w;
-    int den = 2 * out_w;
-    int base = num >= 0 ? num / den : -((-num + den - 1) / den);
-    int frac = num - base * den;
-    b->x0 = base;
-    b->wl = frac * 256 / den;
-    b->wr = 256 - b->wl;
-
-    num = (2 * oy + 1) * sh - out_h;
-    den = 2 * out_h;
-    base = num >= 0 ? num / den : -((-num + den - 1) / den);
-    frac = num - base * den;
-    b->y0 = base;
-    b->wt = (den - frac) * 256 / den;
-    b->wb = 256 - b->wt;
+    *lo = o * src_size / out_size;
+    *hi = (o + 1) * src_size / out_size;
+    if (*hi <= *lo) {
+        *hi = *lo + 1;
+    }
 }
 
-// Bilinear stroke coverage (0..256) of the glyph at one output pixel. The
-// green font's Latin glyphs are opaque RGB bitmaps whose panel-colored
+// Stroke coverage (0..255) of the glyph at one output pixel: the STRONGEST
+// coverage of any source pixel inside its footprint, not a weighted mean of
+// that footprint.
+//
+// These glyphs are pixel art whose vertical stems are a single source pixel
+// wide, and averaging is the wrong filter for that: a partially covered stem
+// is spread over two output columns at partial strength, which is what made
+// the 69% variant read as light-gray mush (mean coverage 76/255 against 91
+// unscaled). Keeping the darkest covered source pixel holds a stem to one
+// output column at the parent font's full stroke strength, so the squeezed
+// font is skinny but keeps its weight at every scale (90/255 at 69%, 92 at
+// 89%), and the sub-pixel remainder still decides which of two straddled
+// columns wins, so stems land where they belong instead of drifting.
+//
+// Counters — the enclosed holes in a, e, g — survive because an output pixel
+// only gains ink from a source pixel inside its own footprint that actually
+// carries stroke: nothing is dilated into an empty footprint. And since only
+// the x axis is squeezed, the y footprint is exactly one source row, so the
+// vertical profile of every stroke is copied 1:1 rather than resampled.
+//
+// The green font's Latin glyphs are opaque RGB bitmaps whose panel-colored
 // background and emboss highlight are baked in alongside the ~12-60 luma
 // stroke — opacity alone does NOT mark stroke, counting every opaque pixel
 // would resample a solid rectangle of the glyph's bounding box. Instead each
-// tap's coverage is ramped from its luminance ((3R + 6G + B) / 10): solidly
+// pixel's coverage is ramped from its luminance ((3R + 6G + B) / 10): solidly
 // dark stroke pixels count fully, panel background and highlights count
 // zero, and the art's own antialiased edges blend linearly between. The
 // multibyte glyphs carry their coverage in the top byte with RGB zeroed;
-// those bypass the ramp. The tap weights sum to exactly 65536, so the
-// accumulator stays inside 32 bits and shifts down to 0..256.
+// those bypass the ramp.
 #define MEDIUM_GREEN_LUMA_STROKE 60  // at or below: full coverage
 #define MEDIUM_GREEN_LUMA_BG 110     // at or above: no coverage
 // The white font's strokes are the inverse: near-white on a transparent key,
@@ -90,57 +91,65 @@ static void medium_green_bilinear_at(int ox, int oy, int out_w, int out_h,
 #define MEDIUM_WHITE_LUMA_STROKE 200 // at or above: full coverage
 #define MEDIUM_WHITE_LUMA_BG 140     // at or below: no coverage
 
+static int medium_green_pixel_coverage(color_t pixel, int light_stroke)
+{
+    if (pixel == COLOR_SG2_TRANSPARENT) {
+        return 0;
+    }
+    int cov = (pixel >> 24) & 0xff;
+    if (cov > 0) {
+        return cov; // Multibyte form: the top byte is the coverage itself
+    }
+    const int r = (pixel >> 16) & 0xff;
+    const int g = (pixel >> 8) & 0xff;
+    const int bl = pixel & 0xff;
+    const int luma = (3 * r + 6 * g + bl) / 10;
+    if (light_stroke) {
+        if (luma >= MEDIUM_WHITE_LUMA_STROKE) {
+            return 255;
+        }
+        if (luma <= MEDIUM_WHITE_LUMA_BG) {
+            return 0;
+        }
+        return (luma - MEDIUM_WHITE_LUMA_BG) * 255 /
+            (MEDIUM_WHITE_LUMA_STROKE - MEDIUM_WHITE_LUMA_BG);
+    }
+    if (luma <= MEDIUM_GREEN_LUMA_STROKE) {
+        return 255;
+    }
+    if (luma >= MEDIUM_GREEN_LUMA_BG) {
+        return 0;
+    }
+    return (MEDIUM_GREEN_LUMA_BG - luma) * 255 /
+        (MEDIUM_GREEN_LUMA_BG - MEDIUM_GREEN_LUMA_STROKE);
+}
+
 static int medium_green_sample_coverage(const color_t *grid, int sw, int sh,
     int ox, int oy, int out_w, int out_h, int light_stroke)
 {
-    medium_green_bilinear b;
-    medium_green_bilinear_at(ox, oy, out_w, out_h, sw, sh, &b);
-    int acc = 0;
-    for (int i = 0; i < 4; i++) {
-        const int x = b.x0 + (i & 1);
-        const int y = b.y0 + ((i & 2) ? 1 : 0);
-        if (x < 0 || x >= sw || y < 0 || y >= sh) {
-            continue;
-        }
-        color_t pixel = grid[y * sw + x];
-        if (pixel == COLOR_SG2_TRANSPARENT) {
-            continue;
-        }
-        int cov = (pixel >> 24) & 0xff;
-        if (cov > 0) {
-            // Multibyte form: the top byte is the coverage itself.
-        } else {
-            int r = (pixel >> 16) & 0xff;
-            int g = (pixel >> 8) & 0xff;
-            int bl = pixel & 0xff;
-            int luma = (3 * r + 6 * g + bl) / 10;
-            if (light_stroke) {
-                if (luma >= MEDIUM_WHITE_LUMA_STROKE) {
-                    cov = 255;
-                } else if (luma <= MEDIUM_WHITE_LUMA_BG) {
-                    cov = 0;
-                } else {
-                    cov = (luma - MEDIUM_WHITE_LUMA_BG) * 255 /
-                        (MEDIUM_WHITE_LUMA_STROKE - MEDIUM_WHITE_LUMA_BG);
-                }
-            } else if (luma <= MEDIUM_GREEN_LUMA_STROKE) {
-                cov = 255;
-            } else if (luma >= MEDIUM_GREEN_LUMA_BG) {
-                cov = 0;
-            } else {
-                cov = (MEDIUM_GREEN_LUMA_BG - luma) * 255 /
-                    (MEDIUM_GREEN_LUMA_BG - MEDIUM_GREEN_LUMA_STROKE);
+    int x_lo, x_hi, y_lo, y_hi;
+    medium_green_footprint(ox, out_w, sw, &x_lo, &x_hi);
+    medium_green_footprint(oy, out_h, sh, &y_lo, &y_hi);
+    if (x_hi > sw) {
+        x_hi = sw;
+    }
+    if (y_hi > sh) {
+        y_hi = sh;
+    }
+    int best = 0;
+    for (int y = y_lo; y < y_hi; y++) {
+        for (int x = x_lo; x < x_hi; x++) {
+            const int cov = medium_green_pixel_coverage(grid[y * sw + x], light_stroke);
+            if (cov > best) {
+                best = cov;
             }
         }
-        const int w_col = (i & 1) ? b.wr : b.wl;
-        const int w_row = (i & 2) ? b.wb : b.wt;
-        acc += w_col * w_row * cov;
     }
-    return acc >> 16;
+    return best;
 }
 
 // One cached, pre-scaled glyph: the coverage field of the source glyph
-// resampled bilinearly, stored as coverage<<24 pixels (the format the
+// resampled by footprint, stored as coverage<<24 pixels (the format the
 // multibyte blitters consume), with COLOR_SG2_TRANSPARENT for zero coverage.
 // Resampling happens once per letter instead of once per pixel per frame.
 typedef struct {
