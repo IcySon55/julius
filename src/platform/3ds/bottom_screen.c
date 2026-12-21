@@ -78,6 +78,17 @@
 #define MSG_BTN_Y 204
 #define MSG_HELP_X 11
 #define MSG_CLOSE_X 283
+// Message-list panel geometry, shared with the city message dialog so its
+// sunken text area and scrollbar line up exactly with the list (the dialog
+// usually opens from it). Panel starts one pixel in from the frame (x=9) and
+// its right edge meets the scrollbar at x=271; 262px is not a whole tile count,
+// so the panel is drawn one tile wide and clipped.
+#define MSG_PANEL_X 9
+#define MSG_PANEL_Y 36
+#define MSG_PANEL_W 262
+#define MSG_PANEL_RIGHT (MSG_PANEL_X + MSG_PANEL_W)
+#define MSG_SCROLL_X 271
+#define MSG_PANEL_BLOCKS 10
 // City dialog bottom-row placement: the advisor button bitmap is 28x28 and
 // sits 11px from the left and bottom edges; the 24x24 close icon lines up
 // with it (1px above the list's shared button row).
@@ -96,23 +107,23 @@
 // pixels equal to this are cutouts and are left as-is (the black fill below).
 #define BACKDROP_TRANSPARENT 0xf700ff
 
-// Bottom-screen dialogs have narrow title bars: the medium-green font keeps
-// every title on one line without shrinking or ellipsizing.
+// Bottom-screen dialogs have narrow title bars: the black font, as in the
+// dialog titles of the desktop windows this replaces.
 static void bottom_title_draw(int group, int id, int y)
 {
-    lang_text_draw_centered(group, id, 16, y, 288, FONT_MEDIUM_GREEN);
+    lang_text_draw_centered(group, id, 16, y, 288, FONT_NORMAL_BLACK);
 }
 
 static void bottom_title_text_draw(const uint8_t *str, int y)
 {
-    text_draw_centered(str, 16, y, 288, FONT_MEDIUM_GREEN, 0);
+    text_draw_centered(str, 16, y, 288, FONT_NORMAL_BLACK, 0);
 }
 
 // The city message dialog's title always uses the smaller font at the file
 // dialog's title position, which fits every alert title on the narrow bar.
 static void bottom_message_title_draw(const uint8_t *str)
 {
-    text_draw_centered(str, 16, 16, 288, FONT_MEDIUM_GREEN, 0);
+    text_draw_centered(str, 16, 16, 288, FONT_NORMAL_BLACK, 0);
 }
 
 static const struct {
@@ -832,15 +843,15 @@ static void draw_loading(void)
 
 static void draw_sunken_panel(int x, int y, int w, int h_blocks);
 
-// City alert dialog: the file dialog's sunken text area + scrollbar geometry
-// (minus the name field). The panel starts where the file dialog's name field
-// starts and its right edge meets the scrollbar at x=271; the 10 whole 16px
-// blocks end above the advisor/close button row. Like the desktop dialog, the
-// date line sits pinned at the top inside the box and only the body scrolls.
-#define MSG_DLG_PANEL_X FD_PANEL_X
-#define MSG_DLG_PANEL_Y FD_NAME_Y
-#define MSG_DLG_PANEL_W FD_PANEL_W
-#define MSG_DLG_PANEL_BLOCKS 10
+// City alert dialog: the same sunken text area + scrollbar geometry as the
+// Message List dialog, so opening a message from the list does not move the
+// text box (only its content changes). The 10 whole 16px blocks end above the
+// advisor/close button row. Like the desktop dialog, the date line sits pinned
+// at the top inside the box and only the body scrolls.
+#define MSG_DLG_PANEL_X MSG_PANEL_X
+#define MSG_DLG_PANEL_Y MSG_PANEL_Y
+#define MSG_DLG_PANEL_W MSG_PANEL_W
+#define MSG_DLG_PANEL_BLOCKS MSG_PANEL_BLOCKS
 #define MSG_DLG_PAD 6
 // Height reserved inside the box for the pinned date line.
 #define MSG_DLG_DATE_ROW 20
@@ -863,7 +874,7 @@ static int dialog_msg_drag_start;
 static int dialog_msg_drag_scroll;
 static int dialog_msg_drag_moved;
 static scrollbar_type dialog_msg_scrollbar = {
-    FD_PANEL_X + FD_PANEL_W, MSG_DLG_PANEL_Y,
+    MSG_SCROLL_X, MSG_DLG_PANEL_Y,
     MSG_DLG_PANEL_BLOCKS * BLOCK_SIZE, 0, 1, 0, 0
 };
 
@@ -903,10 +914,10 @@ static void draw_quit_dialog(void)
 {
     outer_panel_draw(0, 0, N3DS_BOTTOM_WIDTH / BLOCK_SIZE, N3DS_BOTTOM_HEIGHT / BLOCK_SIZE);
     if (dialog_message_mode) {
-        // City alert dialog, styled like the file dialog minus the name field:
-        // a sunken text area with the engine scrollbar widget (arrows + dot)
-        // beside it, and the advisor (or help) icon bottom-left and the close
-        // icon bottom-right instead of the file dialog's OK/Cancel pair.
+        // City alert dialog, using the Message List's own sunken text area +
+        // scrollbar geometry (see MSG_DLG_PANEL_*), so the box does not move
+        // between the list and an opened message; the advisor (or help) icon
+        // sits bottom-left and the close icon bottom-right.
         bottom_message_title_draw(dialog_title_text);
         draw_sunken_panel(MSG_DLG_PANEL_X, MSG_DLG_PANEL_Y, MSG_DLG_PANEL_W,
             MSG_DLG_PANEL_BLOCKS);
@@ -1302,16 +1313,8 @@ static void draw_dropdown(int menu_id)
 #define MSG_LIST_TOP (MSG_PANEL_Y + 2)
 #define MSG_ROW_H 18
 #define MSG_LIST_ROWS 8
-// Panel starts one pixel in from the frame (x=9) and its right edge meets
-// the scrollbar at x=271; 262px is not a whole tile count, so the panel is
-// drawn one tile wide and clipped.
-#define MSG_PANEL_X 9
-#define MSG_PANEL_Y 36
-#define MSG_PANEL_W 262
-#define MSG_PANEL_RIGHT (MSG_PANEL_X + MSG_PANEL_W)
 #define MSG_DATE_X 48
 #define MSG_TITLE_X 112
-#define MSG_SCROLL_X 271
 
 // The engine's own scrollbar widget (up/down arrows + percentage-placed
 // dot), exactly like the desktop message window's.
@@ -1535,8 +1538,8 @@ static void draw_message_list(void)
     // The blurb spans the gap between the two corner buttons with 2px clear
     // on either side (the 24x24 help icon ends at MSG_HELP_X + 24, the close
     // icon starts at MSG_CLOSE_X).
-    text_draw_multiline(lang_get_string(63, 4), MSG_HELP_X + 24 + 2, MSG_BTN_Y + 2,
-        MSG_CLOSE_X - 2 - (MSG_HELP_X + 24 + 2), FONT_MEDIUM_GREEN, COLOR_BLACK);
+    text_draw_multiline(lang_get_string(63, 4), MSG_HELP_X + 24 + 8, MSG_BTN_Y - 4,
+        MSG_CLOSE_X - 2 - (MSG_HELP_X + 24 + 8), FONT_MEDIUM_GREEN, COLOR_BLACK);
     image_draw(image_group(GROUP_CONTEXT_ICONS) + 4 +
         (message_list_pressed_button == 2 ? 2 : 0), MSG_CLOSE_X, MSG_BTN_Y);
 }
@@ -1715,7 +1718,7 @@ static void draw_file_dialog(void)
     // Same title look as the message-list template: the smaller font, which
     // leaves room between the frame and the name field (a large-font title
     // collides with it).
-    lang_text_draw_centered(43, title_id, 16, 16, 288, FONT_MEDIUM_GREEN);
+    lang_text_draw_centered(43, title_id, 16, 16, 288, FONT_NORMAL_BLACK);
 
     // Name field: two blocks tall like the desktop input_box, so the
     // sunken panel gets its full top and bottom bevel gradients.
@@ -1768,9 +1771,9 @@ static void draw_file_dialog(void)
         image_draw(ok_cancel_base + (fd_pressed_arrow < 0 ? 10 : 14),
             fd_scrollbar.x, arrow_y);
     }
-    int proceed_w = lang_text_get_width(43, 5, FONT_MEDIUM_GREEN);
+    int proceed_w = lang_text_get_width(43, 5, FONT_NORMAL_BLACK);
     lang_text_draw(43, 5, FD_BTN_OK_X - 10 - proceed_w, FD_BTN_Y + 8,
-        FONT_MEDIUM_GREEN);
+        FONT_NORMAL_BLACK);
 }
 
 // Blits a 0xRRGGBB pixel array (generated header) onto the canvas, skipping
