@@ -187,15 +187,19 @@ static void draw_background(void)
 static void draw_foreground(void)
 {
 #ifdef __3DS__
-    // The bottom screen draws the dropdown from this window's menu state; the
-    // top screen only shows the city underneath.
-    if (data.bottom_screen) {
-        return;
-    }
-#endif
+    // The bottom screen renders every dropdown itself (draw_dropdown); the
+    // engine's menu_draw must never paint on the top screen. The bottom-screen
+    // activation path (widget_top_menu_click) briefly pushes this window with
+    // open_sub_menu set and bottom_screen cleared, and window_draw_underlying_window
+    // re-runs a window's draw_foreground while a second window sits above it —
+    // that would leak the engine dropdown (at a stale x_start) onto the top
+    // screen, so skip it entirely on the 3DS.
+    return;
+#else
     if (data.open_sub_menu) {
         menu_draw(&menu[data.open_sub_menu - 1], data.focus_sub_menu_id);
     }
+#endif
 }
 
 static void handle_input(const mouse *m, const hotkeys *h)
