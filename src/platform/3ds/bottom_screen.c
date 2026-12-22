@@ -1761,7 +1761,7 @@ static void fd_select_row(int row)
     if (row >= fd_list->num_files) {
         return;
     }
-    strncpy(fd_selected, fd_list->files[fd_scroll + row], FILE_NAME_MAX - 1);
+    snprintf(fd_selected, sizeof(fd_selected), "%s", fd_list->files[fd_scroll + row]);
     encoding_from_utf8(fd_selected, fd_typed, FILE_NAME_MAX);
     file_remove_extension(fd_typed);
     string_copy(fd_typed, fd_prev_seen, FILE_NAME_MAX);
@@ -1781,7 +1781,7 @@ static void fd_ok(void)
         if (game_file_load_saved_game(filename)) {
             // Record the save before switching windows: leaving the city
             // calls n3ds_bottom_screen_hide_city, which closes the dialog.
-            strncpy(fd_last_file, filename, FILE_NAME_MAX - 1);
+            snprintf(fd_last_file, sizeof(fd_last_file), "%s", filename);
             fd_close();
             if (window_is(WINDOW_CITY)) {
                 // The city window is already current; just redraw everything.
@@ -1795,7 +1795,7 @@ static void fd_ok(void)
         }
     } else if (fd_type == FILE_DIALOG_SAVE) {
         game_file_write_saved_game(filename);
-        strncpy(fd_last_file, filename, FILE_NAME_MAX - 1);
+        snprintf(fd_last_file, sizeof(fd_last_file), "%s", filename);
         fd_close();
         window_invalidate();
     } else {
