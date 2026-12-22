@@ -125,6 +125,11 @@ void sound_device_close(void)
         for (int i = 0; i < MAX_CHANNELS; i++) {
             sound_device_stop_channel(i);
         }
+        // Halt and free the music explicitly as well. Mix_CloseAudio closes
+        // the device, but relying on it to also tear down a still-playing
+        // Mix_Music leaves the ordering to the backend; halting first makes
+        // the shutdown complete and audible everywhere.
+        sound_device_stop_music();
         Mix_CloseAudio();
         data.initialized = 0;
     }

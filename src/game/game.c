@@ -391,7 +391,11 @@ void game_draw(void)
 void game_exit(void)
 {
     video_shutdown();
+    // Silence audio before the SD-card writes below: the mixer thread and the
+    // DSP are the only things on this path the next app (the HOME menu, whose
+    // audio hiccups if we hand it a half-torn-down sound system) still shares
+    // with us, so stop them first and save last.
+    sound_system_shutdown();
     settings_save();
     config_save();
-    sound_system_shutdown();
 }

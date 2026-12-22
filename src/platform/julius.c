@@ -421,22 +421,40 @@ static void teardown(void)
 {
     SDL_Log("Exiting game");
 #ifdef __3DS__
+    // Shutdown breadcrumbs with per-phase millisecond deltas, so a hardware
+    // run's julius-log.txt shows where the exit spends its time and that the
+    // audio really closes before the process hands the system (and its DSP)
+    // to the HOME menu.
+    time_millis teardown_start = time_get_millis();
+#define TEARDOWN_PHASE(step) \
+    SDL_Log("teardown: %s done (+%u ms)", (step), \
+        (unsigned int) (time_get_millis() - teardown_start))
+
     n3ds_trace("teardown: platform_prepare_exit");
     platform_prepare_exit();
+    TEARDOWN_PHASE("dsp sleep cancelled");
 #endif
     n3ds_trace("teardown: game_exit");
     game_exit();
+#ifdef __3DS__
+    TEARDOWN_PHASE("game exited, audio closed");
+#endif
     n3ds_trace("teardown: platform_screen_destroy");
 #ifdef __3DS__
     n3ds_bottom_screen_shutdown();
 #endif
     platform_screen_destroy();
+#ifdef __3DS__
+    TEARDOWN_PHASE("screens destroyed");
+#endif
     n3ds_trace("teardown: SDL_Quit");
     SDL_Quit();
+#ifdef __3DS__
+    TEARDOWN_PHASE("SDL quit");
+#undef TEARDOWN_PHASE
     n3ds_trace("teardown: teardown_logging");
     teardown_logging();
     n3ds_trace("teardown: done");
-#ifdef __3DS__
     // The SD card is unmounted during the exit sequence that follows main
     // returning; close the trace file now so nothing writes to a dead handle.
     n3ds_trace_close();
