@@ -619,7 +619,25 @@ static int translate_window_scrolling(void)
 
 static int translate_map_scrolling(void)
 {
+#ifdef __3DS__
+    // One-shot diagnostics for the C-stick map-scroll report; the SDL-side
+    // half lives in platform/joystick.c's axis diagnostics. "active" proves
+    // the stick reached the scroll pipeline; "blocked" means stick input
+    // arrived while the current window does not scroll the map.
+    static int diag_blocked;
+    static int diag_active;
+#endif
     if (!window_has_map_scrolling()) {
+#ifdef __3DS__
+        if (!diag_blocked &&
+            (get_joystick_input_for_action(MAPPING_ACTION_SCROLL_MAP_UP, 0) ||
+             get_joystick_input_for_action(MAPPING_ACTION_SCROLL_MAP_LEFT, 0) ||
+             get_joystick_input_for_action(MAPPING_ACTION_SCROLL_MAP_DOWN, 0) ||
+             get_joystick_input_for_action(MAPPING_ACTION_SCROLL_MAP_RIGHT, 0))) {
+            log_info("3DS map scroll blocked by window", 0, 0);
+            diag_blocked = 1;
+        }
+#endif
         return 0;
     }
 
@@ -627,6 +645,13 @@ static int translate_map_scrolling(void)
     handled |= get_joystick_input_for_action(MAPPING_ACTION_SCROLL_MAP_LEFT, &data.map_scroll[DIRECTION_LEFT]);
     handled |= get_joystick_input_for_action(MAPPING_ACTION_SCROLL_MAP_DOWN, &data.map_scroll[DIRECTION_DOWN]);
     handled |= get_joystick_input_for_action(MAPPING_ACTION_SCROLL_MAP_RIGHT, &data.map_scroll[DIRECTION_RIGHT]);
+
+#ifdef __3DS__
+    if (!diag_active && handled) {
+        log_info("3DS map scroll active", 0, 0);
+        diag_active = 1;
+    }
+#endif
 
     if (!handled) {
         int stopped_scrolling = 0;

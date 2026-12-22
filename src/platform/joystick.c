@@ -382,11 +382,46 @@ void platform_joystick_device_changed(int id, int is_connected)
     }
 }
 
+#ifdef __3DS__
+/*
+ * Axis diagnostics for the "the second analog stick stopped scrolling the
+ * map" report. The chain from the SDL driver down to the camera scroll is
+ * shared with the other console ports and audited intact, so any failure
+ * has to be observable at runtime. The first event of every axis (and its
+ * first significant deflection) is logged once to julius-log.txt: an axis
+ * missing from the log never delivered events (driver/hardware, or the
+ * joystick was never added — check for the "Joystick added" line), while
+ * axis 2/3 entries prove the C-stick arrives and move the investigation
+ * into the engine's scroll path (see input/joystick.c's map-scroll
+ * diagnostics there).
+ */
+static int axis_diag_first[4];
+static int axis_diag_significant[4];
+
+static void diag_axis_event(int axis, int value)
+{
+    if (axis < 0 || axis >= 4) {
+        return;
+    }
+    if (!axis_diag_first[axis]) {
+        axis_diag_first[axis] = 1;
+        SDL_Log("3DS joystick axis %d first event: %d", axis, value);
+    }
+    if (!axis_diag_significant[axis] && (value < -2000 || value > 2000)) {
+        axis_diag_significant[axis] = 1;
+        SDL_Log("3DS joystick axis %d significant deflection: %d", axis, value);
+    }
+}
+#endif
+
 void platform_joystick_handle_axis(SDL_JoyAxisEvent *event)
 {
     if (!use_joystick()) {
         return;
     }
+#ifdef __3DS__
+    diag_axis_event(event->axis, event->value);
+#endif
     joystick_update_element(event->which, JOYSTICK_ELEMENT_AXIS, event->axis, event->value, 0);
 }
 

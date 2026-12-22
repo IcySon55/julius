@@ -50,6 +50,39 @@ The same patch makes the top-screen framebuffer driver wait for `gspWaitForVBlan
 
 Cursor movement is computed once per rendered frame. With vblank pacing, the display can show at most one cursor update per refresh (nominally 60 Hz). More input polling could reduce latency, but cannot create extra visible frames. If further smoothness work is needed, measure actual frame pacing first; if it is already stable, tune cursor response or decouple input sampling from rendering rather than blindly increasing the render rate. The project's `DRAW_FPS` instrumentation is selective (city and a few related windows), so it may not report every screen.
 
+### C-stick map-scroll diagnostics
+
+The report "the second analog stick stopped scrolling the map" could not be
+reproduced from the code: the whole chain (SDL n3ds driver axes 2/3 →
+`N3DS_RIGHT_ANALOG_*` → `MAPPING_ACTION_SCROLL_MAP_*` → `translate_map_scrolling`
+→ `scroll_arrow_*` → `scroll_get_delta`) is shared with the other console
+ports and audited intact, and the startup log already records which path
+registered the controller (`Game controller found. Setting default gamepad
+mapping.` vs. the raw `default_mapping` in `platform/joystick.c`) and
+`Joystick added with name`. So one-shot diagnostics were added instead of a
+guess-fix; read `julius-log.txt` after a hardware run:
+
+- No `Joystick added` line at all → the SDL driver never enumerated the
+  controller; everything gamepad-side is dead, not just the C-stick.
+- `Game controller found...` present → the GameController auto-mapping path
+  ran; on n3ds the synthetic GUID has no database mapping, so every binding
+  lookup fails and the model ends up with zero actions — the fix for that
+  case is to open the raw joystick on `__3DS__` instead (as the diagnostics
+  will confirm).
+- `3DS joystick axis 2/3 first event` / `significant deflection` missing →
+  the driver delivers no C-stick events; the circle-pad axes (0/1) lines
+  show whether the other stick works.
+- `3DS map scroll active` → the stick reached the scroll pipeline; a still
+  dead map then means the failure is downstream of `translate_map_scrolling`.
+- `3DS map scroll blocked by window` → stick input arrived while the current
+  window is not a map window (`window_has_map_scrolling()`), i.e. the game
+  was not in a city-family window when the stick was moved.
+
+The diagnostics live in `platform_joystick_handle_axis()`
+(src/platform/joystick.c) and `translate_map_scrolling()`
+(src/input/joystick.c), both `__3DS__`-only and one-shot, so they cost
+nothing once fired.
+
 ## Console model and CPU budget
 
 The port detects the console at runtime instead of shipping per-model builds. `platform_is_new_3ds()` in [src/platform/3ds/3ds.c](src/platform/3ds/3ds.c) calls libctru's `APT_CheckNew3DS()` (apt:srvrd) once and caches the result; on the New 3DS family it then grants the app a 100% CPU time budget with `APT_SetAppCpuTimeLimit()` and reads the granted value back with `APT_GetAppCpuTimeLimit()`. The Old 3DS and Old 2DS are left on the system default. Detection failures are non-fatal: they log and fall back to the original-model behavior.
