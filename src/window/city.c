@@ -89,6 +89,10 @@ static void draw_background_military(void)
 #endif
 }
 
+#ifndef __3DS__
+// On the 3DS the pause state is shown on the bottom screen instead, and the
+// only caller (draw_foreground) is wrapped in #ifndef __3DS__ too, so the
+// banner and its helper do not exist in the 3DS build at all.
 static int center_in_city(int element_width_pixels)
 {
     int x, y, width, height;
@@ -99,16 +103,13 @@ static int center_in_city(int element_width_pixels)
 
 static void draw_paused_banner(void)
 {
-#ifdef __3DS__
-    // On the 3DS the pause state is shown on the bottom screen instead
-    return;
-#endif
     if (game_state_is_paused()) {
         int x_offset = center_in_city(448);
         outer_panel_draw(x_offset, 40, 28, 3);
         lang_text_draw_centered(13, 2, x_offset, 58, 448, FONT_NORMAL_BLACK);
     }
 }
+#endif
 
 static void draw_time_left(void)
 {
