@@ -15,6 +15,17 @@
 
 static void on_scroll(void);
 
+// Horizontal layout width of one glyph. Scaled fonts (the bottom screen's
+// FONT_MEDIUM_*/FONT_SMALL_* variants) squeeze the base glyph bitmaps, so
+// measuring and advancing must use the scaled width, rounded the same way
+// image.c's pre-scaled glyph cache rounds it. Unscaled fonts (100%, or the
+// unset 0 on platforms without scaled fonts) return the raw width.
+static int scaled_letter_width(const font_definition *def, int width)
+{
+    int x_scale = def->x_scale_percent > 0 ? def->x_scale_percent : 100;
+    return (width * x_scale + 50) / 100;
+}
+
 static scrollbar_type scrollbar = {
     .has_y_margin = 1,
     .on_scroll_callback = on_scroll
@@ -170,7 +181,8 @@ static int get_word_width(const uint8_t *str, int in_link, int *num_chars)
             // normal char
             int letter_id = font_letter_id(data.normal_font, str, &num_bytes);
             if (letter_id >= 0) {
-                width += 1 + image_letter(letter_id)->width;
+                width += 1 +
+                    scaled_letter_width(data.normal_font, image_letter(letter_id)->width);
             }
             word_char_seen = 1;
             if (num_bytes > 1) {
@@ -226,7 +238,7 @@ static void draw_line(const uint8_t *str, int x, int y, color_t color, int measu
                     int height = def->image_y_offset(*str, img->height, def->line_height);
                     image_draw_letter(def->font, letter_id, x, y - height, color);
                 }
-                x += img->width + def->letter_spacing;
+                x += scaled_letter_width(def, img->width) + def->letter_spacing;
             }
             if (num_link_chars > 0) {
                 num_link_chars -= num_bytes;

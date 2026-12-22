@@ -331,14 +331,32 @@ the markup literally. The codes, read out of `rich_text.c`'s parser:
 | `@L` | plain line break |
 | `@<id>` | hyperlink to another message; the following words become the link |
 
-`strip_message_markup()` removes them and turns both break codes into `\n`, so
-the text still reads. The picture and the link are lost. Verified against a
-standalone harness covering `@` alone, a trailing `@`, unknown codes, and a null
-body: no infinite loop, and both break codes become newlines.
+The bottom screen draws the body with the `rich_text` module itself, so every
+code works as on desktop: inline pictures, paragraph indent, both break codes
+(`@L` forces a break like `@P` but without the indent), and hyperlinks. The
+body is copied into `message_text_buffer` verbatim — an earlier version
+stripped the codes for the plain text renderer and lost the picture and the
+links; re-implementing the parser was the wrong turn, the module is the
+parser. `n3ds_bottom_screen_show_message_dialog()` pairs the fonts the way
+the desktop dialog does (`rich_text_set_fonts(FONT_MEDIUM_WHITE,
+FONT_NORMAL_RED, 5)`: white body, red links, giving the same 16px line pitch
+the scroll steps use) and each draw records the visible lines' link rects for
+the touch hit test.
 
-**Rich-text link stripping had one non-obvious correction.** `@L` was first
-treated as a no-op deletion. Reading the parser showed it forces a break, same
-as `@P` but without the indent, so it now becomes `\n`.
+**Following a link** (`dialog_message_follow_link()`) mirrors the desktop
+handler: `lang_get_message()` the linked id and swap in its title and body;
+the date, advisor and message parameters stay with the original message. No
+history/back stack — the desktop message dialog only shows a back button for
+the manual, and the bottom dialog has none either. The desktop window's own
+`data.text_id` intentionally goes stale; its draw and input paths return
+early in bottom-screen mode, so nothing reads it.
+
+One engine adjustment was needed for the scaled fonts: `rich_text.c` measured
+and advanced glyphs at their raw bitmap width, but `FONT_MEDIUM_*` squeezes
+the bitmaps on the x axis. Both `get_word_width()` and `draw_line()` now run
+the width through the font definition's `x_scale_percent` (rounded like the
+pre-scaled glyph cache in `image.c`), so wrapping and pen advance match what
+gets drawn. Unscaled fonts are unaffected (100%).
 
 **The button set is the part that is easy to get wrong.** The first attempt
 reused the quit/text dialog chrome, which draws a single centered OK button.
@@ -370,10 +388,24 @@ screen emulates that with a `message_list_reopen` flag: tapping a list row or
 its help button sets it, and `n3ds_bottom_screen_show_city()` consumes it to
 reopen the list (scroll position and all) instead of returning to city
 controls. The list's own close button, and returning to the main menu, clear
-it. Only *closing* the dialog returns to the list: the advisor button (and a
-problem jump, if ever added) clears the flag first, because on desktop those
-close every dialog — the advisor window's back handler calls
-`window_city_show()` directly, so the player always lands back on the city.
+it. Only *closing* the dialog returns to the list: the advisor button and the
+go-to-problem bell clear the flag first, because on desktop those close every
+dialog — the advisor window's back handler calls `window_city_show()`
+directly, and the bell jumps straight to the city.
+
+**The "go to problem" bell.** Disaster and invasion messages carry the
+desktop dialog's bell button (`image_button_go_to_problem`,
+`GROUP_SIDEBAR_BUTTONS` id 52). The bottom screen shows it by receiving the
+message's `text_id` and `param1`/`param2` — the desktop's `data.text_id` and
+`player_message` — and deciding exactly like `button_go_to_problem()`:
+disaster messages carry the target grid offset in `param2`, invasion messages
+derive it via `formation_grid_offset_for_invasion(param1)`, bounded by the
+desktop's 26244 map-size sanity check. The bell draws in the panel just below
+the date row and pushes the body down one row when present (the scrollbar's
+visible-line count shrinks to match); tapping it dismisses the dialog to the
+city — clearing `message_list_reopen`, like the advisor — and calls
+`city_view_go_to_grid_offset()`. Following a rich-text link re-evaluates the
+bell against the new message's type, as on desktop.
 
 **Video is not played for message popups on the 3DS.** The dialog renders on
 the bottom screen, whose draw path returns before `video_draw`, so a clip would
@@ -569,6 +601,6 @@ is the next pass, best tuned against the emulator.
 - A prior Rosalina debugging attempt attached to a suspended background process and froze the console. For live debugging, use Rosalina's “Force-debug next application at launch” with a fresh launch; do not attach to an already-suspended background instance.
 - Azahar 2127.1.1 did not correctly composite the 800-pixel wide framebuffer; this was addressed upstream in azahar-emu/azahar#2976. Azahar 2128.0-alpha1 was used for subsequent emulator checks. Azahar pauses rendering when unfocused and does not accept the synthetic input used in earlier tests, so foreground it before evaluating frame pacing or controls.
 - The remaining user-reported issue is cursor smoothness. The dead-zone fix is confirmed working on hardware; no current frame-rate measurement has established whether the remaining roughness comes from dropped frames, input sampling, or cursor acceleration.
-- The city message popup port has not been checked on hardware or in the emulator. Its layout was reasoned from the message-list constants rather than seen rendered, so verify the button positions and the date line against the HUD mockup. Open item on that dialog: the no-advisor case is inert (see the porting section). Message-popover video is intentionally not started on the 3DS (it never drew, and `video_start` stalled the game), so those messages play their normal sound instead.
+- The city message popup port has not been checked on hardware or in the emulator. Its layout was reasoned from the message-list constants rather than seen rendered, so verify the button positions, the date line and the go-to-problem bell against the HUD mockup. Open item on that dialog: the no-advisor case is inert (see the porting section). Message-popover video is intentionally not started on the 3DS (it never drew, and `video_start` stalled the game), so those messages play their normal sound instead.
 - The time-limit/survival readout (`draw_time_left()` in `window/city.c`) sits flush at the top of the 3DS top screen (label y=0) because there is no top-menu bar there; desktop keeps it at y=25.
 - Sunken panels drawn below y=0 content: a panel only gets its bottom bevel row when it is 2+ blocks tall (`inner_panel_draw` renders the bottom band on the last row, and 1-block panels render only the top). Keep name fields and similar inputs at 2 blocks like the desktop input box.

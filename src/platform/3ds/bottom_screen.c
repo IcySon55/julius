@@ -18,6 +18,7 @@
 #include "core/locale.h"
 #include "core/string.h"
 #include "core/time.h"
+#include "figure/formation.h"
 #include "game/file.h"
 #include "game/orientation.h"
 #include "game/settings.h"
@@ -29,6 +30,7 @@
 #include "graphics/lang_text.h"
 #include "graphics/menu.h"
 #include "graphics/panel.h"
+#include "graphics/rich_text.h"
 #include "graphics/screen.h"
 #include "graphics/scrollbar.h"
 #include "graphics/text.h"
@@ -175,6 +177,13 @@ static int dialog_message_mode;
 static int dialog_advisor;
 static int dialog_month;
 static int dialog_year;
+// The message's identity and parameters (the desktop dialog's data.text_id
+// and player_message.param1/param2). They decide whether the "go to problem"
+// bell shows, and stay with the original message when a rich-text link is
+// followed, like on desktop.
+static int dialog_msg_text_id;
+static int dialog_msg_param1;
+static int dialog_msg_param2;
 static int render_pending;
 // Camera position at the last bottom-screen render. Scrolling the city view
 // (mouse edge, second analog stick, drag) moves the camera without touching
@@ -413,6 +422,9 @@ static int message_dialog_close_at(int x, int y)
         y >= MSG_DLG_CLOSE_Y - 2 && y < MSG_DLG_CLOSE_Y + 26;
 }
 
+// Defined with the message-dialog geometry further down.
+static int message_dialog_bell_at(int x, int y);
+
 static int quit_dialog_button_at(int x, int y)
 {
     if (dialog_message_mode) {
@@ -423,6 +435,9 @@ static int quit_dialog_button_at(int x, int y)
         }
         if (message_dialog_close_at(x, y)) {
             return 2;
+        }
+        if (message_dialog_bell_at(x, y)) {
+            return 3;
         }
         return 0;
     }
@@ -856,18 +871,74 @@ static void draw_sunken_panel(int x, int y, int w, int h_blocks);
 // Height reserved inside the box for the pinned date line.
 #define MSG_DLG_DATE_ROW 20
 #define MSG_DLG_FONT FONT_MEDIUM_WHITE
-// text_draw_multiline advances one line by line_height + 5 per line; the
-// small font's 9px line_height is floored to 11 by the multiline floor, so
-// the pitch is 16. Scroll steps and drag shifts are whole lines.
+// The body is rich text (see copy_message_text): drawn with the rich_text
+// module so inline pictures, paragraph indent and hyperlinks work like the
+// desktop dialog. Same 5px line spacing the desktop picks, which over the
+// font's 11px line height gives the 16px pitch scroll steps use.
+#define MSG_DLG_RICH_FONT FONT_MEDIUM_WHITE
+#define MSG_DLG_LINK_FONT FONT_NORMAL_RED
+#define MSG_DLG_RICH_SPACING 5
+// Scroll steps and drag shifts are whole lines.
 #define MSG_DLG_PITCH 16
+
+// The "go to problem" bell of disaster/invasion messages (the desktop
+// dialog's image_button_go_to_problem): 27x27 in the panel just below the
+// date row; when it shows, the body text starts below it instead.
+#define MSG_DLG_BELL_SIZE 27
+#define MSG_DLG_BELL_GAP 2
+#define MSG_DLG_BELL_ROW (MSG_DLG_BELL_GAP + MSG_DLG_BELL_SIZE)
+#define MSG_DLG_BELL_X (MSG_DLG_PANEL_X + MSG_DLG_PAD)
+#define MSG_DLG_BELL_Y (MSG_DLG_PANEL_Y + MSG_DLG_DATE_ROW + MSG_DLG_BELL_GAP)
+#define MSG_DLG_BELL_IMAGE_ID 52
+
+// The grid offset the bell jumps to, following button_go_to_problem() in
+// window/message_dialog.c: disaster messages carry it in param2, invasion
+// messages derive it from param1. 0 when the current message has no problem
+// location; the 26244 bound is the desktop's map-size sanity check.
+static int dialog_problem_grid_offset(void)
+{
+    const lang_message *msg = lang_get_message(dialog_msg_text_id);
+    if (!msg) {
+        return 0;
+    }
+    if (msg->message_type != MESSAGE_TYPE_DISASTER &&
+        msg->message_type != MESSAGE_TYPE_INVASION) {
+        return 0;
+    }
+    int grid_offset = dialog_msg_param2;
+    if (msg->message_type == MESSAGE_TYPE_INVASION) {
+        int invasion_grid_offset = formation_grid_offset_for_invasion(dialog_msg_param1);
+        if (invasion_grid_offset > 0) {
+            grid_offset = invasion_grid_offset;
+        }
+    }
+    if (grid_offset > 0 && grid_offset < 26244) {
+        return grid_offset;
+    }
+    return 0;
+}
+
+static int message_dialog_bell_at(int x, int y)
+{
+    if (!dialog_problem_grid_offset()) {
+        return 0;
+    }
+    return x >= MSG_DLG_BELL_X && x < MSG_DLG_BELL_X + MSG_DLG_BELL_SIZE &&
+        y >= MSG_DLG_BELL_Y && y < MSG_DLG_BELL_Y + MSG_DLG_BELL_SIZE;
+}
 
 static int dialog_msg_lines_in_view(void)
 {
-    return (MSG_DLG_PANEL_BLOCKS * BLOCK_SIZE - MSG_DLG_DATE_ROW - 4) /
+    int reserved = MSG_DLG_DATE_ROW;
+    if (dialog_problem_grid_offset()) {
+        reserved += MSG_DLG_BELL_ROW;
+    }
+    return (MSG_DLG_PANEL_BLOCKS * BLOCK_SIZE - reserved - 4) /
         MSG_DLG_PITCH;
 }
 
 static int dialog_msg_scroll;
+static int dialog_msg_lines;       // total body lines, from the last rich_text_draw
 static int dialog_msg_pressed_arrow;
 static int dialog_msg_drag_armed;
 static int dialog_msg_drag_start;
@@ -878,20 +949,22 @@ static scrollbar_type dialog_msg_scrollbar = {
     MSG_DLG_PANEL_BLOCKS * BLOCK_SIZE, 0, 1, 0, 0
 };
 
-static void dialog_msg_clamp_scroll(void)
+// rich_text keeps its own scroll position (the rich_text_draw viewport test
+// reads it), so every scroll change must go through it as well.
+static void dialog_msg_set_scroll(int scroll)
 {
-    int lines = text_measure_multiline(dialog_body_text,
-        MSG_DLG_PANEL_W - 2 * MSG_DLG_PAD, MSG_DLG_FONT, 0);
-    int max = lines - dialog_msg_lines_in_view();
+    int max = dialog_msg_lines - dialog_msg_lines_in_view();
     if (max < 0) {
         max = 0;
     }
-    if (dialog_msg_scroll < 0) {
-        dialog_msg_scroll = 0;
+    if (scroll < 0) {
+        scroll = 0;
     }
-    if (dialog_msg_scroll > max) {
-        dialog_msg_scroll = max;
+    if (scroll > max) {
+        scroll = max;
     }
+    dialog_msg_scroll = scroll;
+    rich_text_reset(dialog_msg_scroll);
 }
 
 // -1 = up arrow, +1 = down arrow, 0 = not on the scrollbar's buttons.
@@ -931,18 +1004,23 @@ static void draw_quit_dialog(void)
             MSG_DLG_PANEL_Y + MSG_DLG_DATE_ROW,
             MSG_DLG_PANEL_W - 4,
             MSG_DLG_PANEL_BLOCKS * BLOCK_SIZE - MSG_DLG_DATE_ROW);
-        text_draw_multiline(dialog_body_text, MSG_DLG_PANEL_X + MSG_DLG_PAD,
-            MSG_DLG_PANEL_Y + MSG_DLG_DATE_ROW + 4 -
-                dialog_msg_scroll * MSG_DLG_PITCH,
-            MSG_DLG_PANEL_W - 2 * MSG_DLG_PAD, MSG_DLG_FONT, COLOR_WHITE);
+        // Rich text: the module handles the scroll viewport, paragraph
+        // indent, inline pictures and link hit rectangles; only the visible
+        // lines' links are recorded, so a tap hit test never sees stale
+        // scrolled-off entries.
+        rich_text_clear_links();
+        dialog_msg_lines = rich_text_draw(dialog_body_text,
+            MSG_DLG_PANEL_X + MSG_DLG_PAD,
+            MSG_DLG_PANEL_Y + MSG_DLG_DATE_ROW + 4 +
+                (dialog_problem_grid_offset() ? MSG_DLG_BELL_ROW : 0),
+            MSG_DLG_PANEL_W - 2 * MSG_DLG_PAD,
+            dialog_msg_lines_in_view(), 0);
         graphics_reset_clip_rectangle();
 
         // Scrollbar only appears when the body overflows (scrollbar_draw's
         // max_scroll_position check); it scrolls one text line per step.
         dialog_msg_scrollbar.elements_in_view = dialog_msg_lines_in_view();
-        scrollbar_update_total_elements(&dialog_msg_scrollbar,
-            text_measure_multiline(dialog_body_text,
-                MSG_DLG_PANEL_W - 2 * MSG_DLG_PAD, MSG_DLG_FONT, 0));
+        scrollbar_update_total_elements(&dialog_msg_scrollbar, dialog_msg_lines);
         dialog_msg_scrollbar.scroll_position = dialog_msg_scroll;
         scrollbar_draw(&dialog_msg_scrollbar);
         if (dialog_msg_pressed_arrow != 0) {
@@ -958,6 +1036,13 @@ static void draw_quit_dialog(void)
         // Pressed buttons show the +2 frame, like image_button's IB_NORMAL.
         // The advisor button (28x28) sits 11px from the left and bottom
         // edges; the close icon lines up with it.
+        if (dialog_problem_grid_offset()) {
+            // "Go to problem" bell, as the desktop dialog's
+            // image_button_go_to_problem (GROUP_SIDEBAR_BUTTONS id 52).
+            image_draw(image_group(GROUP_SIDEBAR_BUTTONS) +
+                MSG_DLG_BELL_IMAGE_ID + (pressed_button == 3 ? 2 : 0),
+                MSG_DLG_BELL_X, MSG_DLG_BELL_Y);
+        }
         image_draw(message_dialog_advisor_image_id(dialog_advisor) +
             (pressed_button == 1 ? 2 : 0), MSG_HELP_X, MSG_DLG_ADVISOR_Y);
         image_draw(image_group(GROUP_CONTEXT_ICONS) + 4 +
@@ -1399,6 +1484,23 @@ static void dialog_advisor_clicked(void)
     if (!window_advisors_show_advisor(advisor)) {
         window_city_show();
     }
+}
+
+// The "go to problem" bell of the message dialog. Mirrors
+// button_go_to_problem() in window/message_dialog.c: jump the camera to the
+// problem and land on the city. Like the advisor visit, this ends the
+// message-list session, so the dialog is fully dismissed and the reopen flag
+// cleared before the camera jump.
+static void dialog_problem_clicked(void)
+{
+    int grid_offset = dialog_problem_grid_offset();
+    n3ds_bottom_screen_hide_quit_dialog();
+    window_go_back();
+    message_list_reopen = 0;
+    if (grid_offset > 0) {
+        city_view_go_to_grid_offset(grid_offset);
+    }
+    window_city_show();
 }
 
 // -1 = scroll up, +1 = scroll down, 0 = not on the scrollbar's buttons.
@@ -2141,58 +2243,22 @@ int n3ds_bottom_screen_show_text_dialog(const uint8_t *title, const uint8_t *bod
     return 1;
 }
 
-// City message bodies are rich text; the bottom screen draws them with the
-// plain text renderer, so the markup codes would show up as literal text.
-// "@G<id>" introduces an inline picture, "@P" a paragraph break, "@L" a plain
-// line break, and "@<id>" starts a link to another message. Drop the codes and
-// keep the words, turning both break codes into a newline so the text still
-// reads. The picture and link text are simply lost.
+// City message bodies are rich text ("@G<id>" inline picture, "@P" paragraph
+// break, "@L" line break, "@<id>" link to another message). The rich_text
+// module parses all of those, links included, so the body is kept verbatim:
+// copy the raw source into a private buffer, because the language table's
+// content may be replaced when a link is followed.
 #define MESSAGE_TEXT_BUFFER 1024
 static uint8_t message_text_buffer[MESSAGE_TEXT_BUFFER];
 
-static void strip_message_markup(const uint8_t *text)
+static void copy_message_text(const uint8_t *text)
 {
-    int out = 0;
-    while (text && *text && out < MESSAGE_TEXT_BUFFER - 2) {
-        if (*text != '@') {
-            message_text_buffer[out++] = *text++;
-            continue;
-        }
-        // skip the code itself: '@' plus its payload
-        text++;
-        if (*text >= '0' && *text <= '9') {
-            while (*text >= '0' && *text <= '9') {
-                text++;
-            }
-            continue;
-        }
-        if (*text == 'G') {
-            // inline picture: skip the image id
-            text++;
-            while (*text >= '0' && *text <= '9') {
-                text++;
-            }
-            continue;
-        }
-        if (*text == 'P') {
-            text++;
-            if (out && message_text_buffer[out - 1] != '\n') {
-                message_text_buffer[out++] = '\n';
-            }
-            continue;
-        }
-        if (*text == 'L') {
-            // plain line break
-            text++;
-            if (out && message_text_buffer[out - 1] != '\n') {
-                message_text_buffer[out++] = '\n';
-            }
-            continue;
-        }
-        // Unknown or malformed code: drop the '@' and rescan what follows.
-        continue;
+    int i = 0;
+    while (text && text[i] && i < MESSAGE_TEXT_BUFFER - 1) {
+        message_text_buffer[i] = text[i];
+        i++;
     }
-    message_text_buffer[out] = 0;
+    message_text_buffer[i] = 0;
 }
 
 // Bottom-screen version of the city message popup, reusing the text-dialog
@@ -2205,6 +2271,7 @@ static void strip_message_markup(const uint8_t *text)
 // unavailable so the caller can fall back to the desktop dialog.
 int n3ds_bottom_screen_show_message_dialog(int month, int year,
     const uint8_t *title, const uint8_t *body, int advisor,
+    int text_id, int param1, int param2,
     n3ds_bottom_screen_dialog_callback callback)
 {
     if (!create_resources()) {
@@ -2212,7 +2279,7 @@ int n3ds_bottom_screen_show_message_dialog(int month, int year,
         dialog_callback = NULL;
         return 0;
     }
-    strip_message_markup(body);
+    copy_message_text(body);
     menu_visible = 0;
     menu_callback = NULL;
     city_visible = 0;
@@ -2226,13 +2293,46 @@ int n3ds_bottom_screen_show_message_dialog(int month, int year,
     dialog_month = month;
     dialog_year = year;
     dialog_advisor = advisor;
+    dialog_msg_text_id = text_id;
+    dialog_msg_param1 = param1;
+    dialog_msg_param2 = param2;
     dialog_callback = callback;
     dialog_msg_scroll = 0;
+    dialog_msg_lines = 0;
     dialog_msg_pressed_arrow = 0;
+    // Same pairing as the desktop dialog: white body text, red links, 5px
+    // spacing. reset() zeroes rich_text's scroll and forces its line
+    // recalculation on the next draw.
+    rich_text_set_fonts(MSG_DLG_RICH_FONT, MSG_DLG_LINK_FONT,
+        MSG_DLG_RICH_SPACING);
+    rich_text_reset(0);
     focused_button = 0;
     pressed_button = 0;
     render_pending = 1;
     return 1;
+}
+
+// Follow a rich-text link, like the desktop dialog's link handler: swap in
+// the linked message's title and body. The date, advisor and message
+// parameters stay with the original message, as on desktop. No history is
+// kept: the bottom dialog has no back button, matching the desktop message
+// dialog (only the manual shows one).
+static void dialog_message_follow_link(int text_id)
+{
+    const lang_message *msg = lang_get_message(text_id);
+    if (!msg || !msg->content.text) {
+        return;
+    }
+    sound_effect_play(SOUND_EFFECT_ICON);
+    dialog_title_text = msg->title.text
+        ? msg->title.text : (const uint8_t *)"";
+    copy_message_text(msg->content.text);
+    dialog_body_text = message_text_buffer;
+    // The bell follows the new message's type, like data.text_id on desktop.
+    dialog_msg_text_id = text_id;
+    dialog_msg_lines = 0;
+    dialog_msg_set_scroll(0);
+    render_pending = 1;
 }
 
 void n3ds_bottom_screen_hide_quit_dialog(void)
@@ -2791,11 +2891,11 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
                 // wobbly press on advisor/close does not scroll the body.
                 dialog_msg_drag_armed =
                     !message_dialog_advisor_at(x, y) &&
-                    !message_dialog_close_at(x, y);
+                    !message_dialog_close_at(x, y) &&
+                    !message_dialog_bell_at(x, y);
                 int direction = dialog_msg_arrow_at(x, y);
                 if (direction != 0) {
-                    dialog_msg_scroll += direction;
-                    dialog_msg_clamp_scroll();
+                    dialog_msg_set_scroll(dialog_msg_scroll + direction);
                     dialog_msg_pressed_arrow = direction;
                     render_pending = 1;
                 }
@@ -2809,8 +2909,7 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
                         int shift =
                             (2 * delta + MSG_DLG_PITCH) /
                             (2 * MSG_DLG_PITCH);
-                        dialog_msg_scroll = dialog_msg_drag_scroll + shift;
-                        dialog_msg_clamp_scroll();
+                        dialog_msg_set_scroll(dialog_msg_drag_scroll + shift);
                         dialog_msg_pressed_arrow = 0;
                         render_pending = 1;
                     }
@@ -2831,6 +2930,25 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
                     dialog_msg_pressed_arrow = 0;
                     render_pending = 1;
                     return 1;
+                }
+                // A plain tap on a rich-text link follows it, like the
+                // desktop dialog's rich_text_get_clicked_link() (which fires
+                // on release). Link rects are in bottom-screen coordinates
+                // recorded by the last draw, so the release-position
+                // convention applies.
+                {
+                    mouse m;
+                    memset(&m, 0, sizeof(m));
+                    m.left.went_up = 1;
+                    m.x = touch_last_x;
+                    m.y = touch_last_y;
+                    m.is_bottom_screen = 1;
+                    int link = rich_text_get_clicked_link(&m);
+                    if (link >= 0) {
+                        dialog_message_follow_link(link);
+                        render_pending = 1;
+                        return 1;
+                    }
                 }
             }
         }
@@ -2913,6 +3031,9 @@ int n3ds_bottom_screen_handle_touch(const SDL_TouchFingerEvent *event, Uint32 ev
             if (dialog_message_mode && activate_button == 1) {
                 // Advisor button: open that advisor, as on the desktop.
                 dialog_advisor_clicked();
+            } else if (dialog_message_mode && activate_button == 3) {
+                // "Go to problem" bell: jump to the problem, as on the desktop.
+                dialog_problem_clicked();
             } else {
                 // The close button, and the OK button of the other dialog
                 // styles, all count as "accepted".

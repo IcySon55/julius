@@ -16,6 +16,7 @@ int n3ds_bottom_screen_show_text_dialog(const uint8_t *title, const uint8_t *bod
     const uint8_t *extra, n3ds_bottom_screen_dialog_callback callback);
 int n3ds_bottom_screen_show_message_dialog(int month, int year,
     const uint8_t *title, const uint8_t *body, int advisor,
+    int text_id, int param1, int param2,
     n3ds_bottom_screen_dialog_callback callback);
 void n3ds_bottom_screen_hide_quit_dialog(void);
 void n3ds_bottom_screen_show_graphics_loading(void);

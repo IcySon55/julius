@@ -691,11 +691,17 @@ void window_message_dialog_show(int text_id, void (*background_callback)(void))
     };
     init(text_id, background_callback);
 #ifdef __3DS__
+    const lang_message *msg = lang_get_message(text_id);
     data.bottom_screen = n3ds_bottom_screen_show_message_dialog(
         player_message.month, player_message.year,
-        lang_get_message(text_id)->title.text,
-        lang_get_message(text_id)->content.text,
-        player_message.message_advisor, message_dialog_touch);
+        msg->title.text,
+        msg->content.text,
+        player_message.message_advisor,
+        // The message identity and parameters drive the "go to problem"
+        // bell on the bottom screen, exactly as data.text_id/player_message
+        // do in the desktop dialog (including after following a link).
+        text_id, player_message.param1, player_message.param2,
+        message_dialog_touch);
 #endif
     window_show(&window);
 }
