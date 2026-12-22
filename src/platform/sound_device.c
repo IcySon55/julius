@@ -71,9 +71,28 @@ static int percentage_to_volume(int percentage)
     return percentage * SDL_MIX_MAXVOLUME / 100;
 }
 
+#ifdef __3DS__
+// The 3DS speaker/amp stage distorts when driven near full scale, and the
+// game's recordings are mastered hot for desktop speakers. The hardware
+// output gain cannot be adjusted, so the mixer output is scaled down by a
+// fixed headroom here; it applies on top of the per-category setting
+// volumes, which therefore keep their usual meaning.
+#define N3DS_AUDIO_HEADROOM_PERCENT 60
+
+static int headroom_to_volume(int percentage)
+{
+    return percentage * N3DS_AUDIO_HEADROOM_PERCENT / 100;
+}
+#endif
+
 static void init_channels(void)
 {
     data.initialized = 1;
+#ifdef __3DS__
+    // Master attenuation for the channel mix; music has no master knob, so
+    // its headroom is folded into sound_device_set_music_volume().
+    Mix_MasterVolume(percentage_to_volume(N3DS_AUDIO_HEADROOM_PERCENT));
+#endif
     for (int i = 0; i < MAX_CHANNELS; i++) {
         data.channels[i].filename[0] = 0;
         data.channels[i].chunk = 0;
@@ -195,6 +214,9 @@ int sound_device_is_channel_playing(int channel)
 
 void sound_device_set_music_volume(int volume_pct)
 {
+#ifdef __3DS__
+    volume_pct = headroom_to_volume(volume_pct);
+#endif
     Mix_VolumeMusic(percentage_to_volume(volume_pct));
 }
 
@@ -492,9 +514,19 @@ static int get_custom_audio_stream(Uint8 *dst, int len)
     }
 #endif
 
+#ifdef __3DS__
+    // The hooked custom-music stream (video audio) rides the effects volume;
+    // keep the 3DS headroom consistent with the channel mix.
+    int custom_music_volume = setting_sound(SOUND_EFFECTS)->volume;
+    custom_music_volume = headroom_to_volume(custom_music_volume);
+    SDL_MixAudioFormat(dst, mix_buffer,
+        custom_music.dst_format, bytes_copied,
+        percentage_to_volume(custom_music_volume));
+#else
     SDL_MixAudioFormat(dst, mix_buffer,
         custom_music.dst_format, bytes_copied,
         percentage_to_volume(setting_sound(SOUND_EFFECTS)->volume));
+#endif
     free(mix_buffer);
 
     return bytes_copied;
