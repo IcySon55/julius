@@ -434,7 +434,8 @@ message's `text_id` and `param1`/`param2` — the desktop's `data.text_id` and
 disaster messages carry the target grid offset in `param2`, invasion messages
 derive it via `formation_grid_offset_for_invasion(param1)`, bounded by the
 desktop's 26244 map-size sanity check. The bell draws in the panel just below
-the date row and pushes the body down one row when present (the scrollbar's
+the date row with its small ellipsized blurb beside it (the desktop's lang
+12/1 line), and pushes the body down one row when present (the scrollbar's
 visible-line count shrinks to match); tapping it dismisses the dialog to the
 city — clearing `message_list_reopen`, like the advisor — and calls
 `city_view_go_to_grid_offset()`. Following a rich-text link re-evaluates the

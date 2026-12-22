@@ -1042,6 +1042,15 @@ static void draw_quit_dialog(void)
             image_draw(image_group(GROUP_SIDEBAR_BUTTONS) +
                 MSG_DLG_BELL_IMAGE_ID + (pressed_button == 3 ? 2 : 0),
                 MSG_DLG_BELL_X, MSG_DLG_BELL_Y);
+            // The small blurb beside the bell, as the desktop dialog's
+            // lang 12/1 line next to the same button; ellipsized so long
+            // translations stop before the scrollbar.
+            lang_text_draw_ellipsized(12, 1,
+                MSG_DLG_BELL_X + MSG_DLG_BELL_SIZE + 8,
+                MSG_DLG_BELL_Y + (MSG_DLG_BELL_SIZE - 11) / 2,
+                MSG_PANEL_RIGHT - 6 -
+                    (MSG_DLG_BELL_X + MSG_DLG_BELL_SIZE + 8),
+                MSG_DLG_FONT);
         }
         image_draw(message_dialog_advisor_image_id(dialog_advisor) +
             (pressed_button == 1 ? 2 : 0), MSG_HELP_X, MSG_DLG_ADVISOR_Y);
