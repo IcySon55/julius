@@ -19,8 +19,8 @@ if ("$env:GITHUB_REF" -match "^refs/tags/v") {
     $pr_id = $matches[1];
     $version = "pr-$pr_id-$version"
 } else {
-    echo "Unknown branch type: ${env:GITHUB_REF} - skipping deploy"
-    exit
+    echo "Unknown branch type: ${env:GITHUB_REF} - packaging artifacts, but skipping the remote deploy"
+    $repo = ""
 }
 
 # Create deploy file

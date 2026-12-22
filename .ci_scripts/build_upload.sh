@@ -22,8 +22,8 @@ then
   PR_ID=${PR_ID%%/merge}
   VERSION=pr-$PR_ID-$VERSION
 else
-  echo "Unknown branch type $GITHUB_REF - skipping upload"
-  exit
+  echo "Unknown branch type $GITHUB_REF - packaging artifacts, but skipping the remote deploy"
+  REPO=
 fi
 
 DEPLOY_FILE=
